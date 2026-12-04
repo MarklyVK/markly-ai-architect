@@ -1,3 +1,0 @@
-# monitoring
-
-Prometheus, Grafana, оповещения.

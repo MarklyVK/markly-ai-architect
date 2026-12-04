@@ -1,0 +1,2 @@
+# Заглушка (пункт 5.2): postgres, redis, kafka, api, prometheus, grafana.
+services: {}

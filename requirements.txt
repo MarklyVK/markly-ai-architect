@@ -1,0 +1,10 @@
+# Python 3.12. Общие зависимости ML-части.
+# Точные версии зафиксировать при выгрузке финальных моделей (пункт 3.3).
+numpy
+pandas
+scikit-learn
+joblib
+matplotlib
+sqlalchemy
+psycopg[binary]
+jupyter
