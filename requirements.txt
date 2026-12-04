@@ -2,6 +2,7 @@
 # Точные версии зафиксировать при выгрузке финальных моделей (пункт 3.3).
 numpy
 pandas
+pyarrow
 scikit-learn
 joblib
 matplotlib
