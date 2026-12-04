@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install ruff pytest
+      - run: pip install -r requirements.txt ruff pytest pytest-cov nbstripout
       - run: ruff check .
-      # код 5 = тестов пока нет
-      - run: pytest || test $? -eq 5
+      # порог покрытия пока не задан
+      - run: pytest --cov=src --cov=api --cov=streaming --cov-report=term-missing

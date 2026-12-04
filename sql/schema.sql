@@ -1,0 +1,1 @@
+-- Схемы raw / cleaned / features / enriched (пункт 2.2). Пока заглушка.
