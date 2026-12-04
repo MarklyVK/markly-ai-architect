@@ -1,11 +1,12 @@
 """ETL: raw -> cleaned -> features -> enriched (пункты 2.2 и 4.1).
 
 Шаги:
-  1. sql/schema.sql, sql/layers.sql — таблицы и функции;
+  1. sql/schema.sql, sql/layers.sql, sql/feature_store.sql — таблицы и функции;
   2. cleaned.post_content — разбор вложений и текста каждого поста (Python);
   3. cleaned.posts — зрелые посты, итоговые V/L/R/C, флаги; cleaned.cleaning_report;
   4. features.post_features — признаки, известные до публикации;
-  5. enriched.community_stats и enriched.post_community_history (только прошлое).
+  5. features.label_input, features.labels_tote (L >= 5, 10, 20), features.labels_engagement (V >= 100);
+  6. enriched.community_stats и enriched.post_community_history (только прошлое).
 
 Запуск из корня репозитория (слой raw уже загружен: python -m src.data.load_raw):
     python -m src.etl_pipeline
@@ -30,13 +31,16 @@ from src.utils.db import SQL_DIR, connect, run_sql_file
 
 log = logging.getLogger("etl")
 
-SQL_FILES = ("schema.sql", "layers.sql")
+SQL_FILES = ("schema.sql", "layers.sql", "feature_store.sql")
 CONTENT_COLUMNS = [
     "vk_owner_id", "vk_post_id", "modality", "pool", "n_attachments", "n_clip",
     "has_link", "has_poll", "has_audio", "has_doc", "video_duration_s",
     "text_len", "n_words", "n_lines", "n_emoji", "n_hashtags", "n_mentions",
     "n_urls", "n_questions", "n_exclamations",
 ]
+TOTE_THRESHOLDS = (5, 10, 20)  # основной порог 10, остальные — чувствительность
+ENGAGEMENT_THRESHOLDS = (100,)
+MIN_POSTS = 10
 
 
 def _none_if_nan(v: object) -> object:
@@ -134,7 +138,18 @@ def run(conn: psycopg.Connection, with_history: bool = True) -> dict[str, int]:
         ("cleaned.posts", lambda: call(conn, "cleaned.fn_build_posts")),
         ("cleaned.cleaning_report", lambda: call(conn, "cleaned.fn_build_report")),
         ("features.post_features", lambda: call(conn, "features.fn_build_post_features")),
+        ("features.label_input", lambda: call(conn, "features.fn_build_label_input")),
     ]
+    for thr in TOTE_THRESHOLDS:
+        steps.append(
+            (f"features.labels_tote[L>={thr}]",
+             lambda thr=thr: call(conn, "features.fn_fill_labels_tote", thr, MIN_POSTS))
+        )
+    for thr in ENGAGEMENT_THRESHOLDS:
+        steps.append(
+            (f"features.labels_engagement[V>={thr}]",
+             lambda thr=thr: call(conn, "features.fn_fill_labels_engagement", thr, MIN_POSTS))
+        )
     steps.append(("enriched.community_stats", lambda: call(conn, "enriched.fn_build_community_stats")))
     if with_history:
         steps.append(("enriched.post_community_history", lambda: build_history(conn)))
