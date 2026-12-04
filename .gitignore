@@ -1,0 +1,20 @@
+# Данные не коммитим
+/data/**
+!/data/README.md
+
+# Секреты
+.env*
+
+# Артефакты моделей и данных
+*.parquet
+*.pkl
+models/
+# но не пакеты с кодом (например, Django models/)
+!services/**/models/
+!apps/**/models/
+
+# Окружения и кэши
+.venv
+__pycache__
+node_modules
+.ipynb_checkpoints
