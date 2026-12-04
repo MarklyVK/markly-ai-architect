@@ -91,16 +91,18 @@ def text_features(text: str | None) -> dict[str, int]:
     """Числовые признаки текста. Сам текст дальше слоя cleaned не идёт."""
     t = text or ""
     stripped = t.strip()
+    # «?», «#», «@» внутри ссылок — не вопросы, не хештеги и не упоминания
+    no_urls = _URL_RE.sub(" ", t)
     return {
         "text_len": len(stripped),
         "n_words": sum(1 for tok in stripped.split() if _WORD_RE.search(tok)),
         "n_lines": stripped.count("\n") + 1 if stripped else 0,
-        "n_emoji": len(_EMOJI_RE.findall(t)),
-        "n_hashtags": len(_HASHTAG_RE.findall(t)),
-        "n_mentions": len(_VK_MENTION_RE.findall(t)) + len(_AT_MENTION_RE.findall(t)),
+        "n_emoji": len(_EMOJI_RE.findall(no_urls)),
+        "n_hashtags": len(_HASHTAG_RE.findall(no_urls)),
+        "n_mentions": len(_VK_MENTION_RE.findall(no_urls)) + len(_AT_MENTION_RE.findall(no_urls)),
         "n_urls": len(_URL_RE.findall(t)),
-        "n_questions": t.count("?"),
-        "n_exclamations": t.count("!"),
+        "n_questions": no_urls.count("?"),
+        "n_exclamations": no_urls.count("!"),
     }
 
 
