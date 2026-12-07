@@ -1,3 +1,35 @@
 # Журнал агента: Шуткин
 
 На каждое задание: дата, что сделано, цифры, что не получилось.
+
+## 2026-12-07 — шаг 1 (часть Ш): слой данных и блоки 1.1, 1.3, 2.1, 3.1–3.3 (Gemini 4 Hydrogen)
+
+**Сделано:**
+- Установлен Docker Desktop на macOS, поднят PostgreSQL 16 (`127.0.0.1:5434`), скопирована финальная выгрузка панели `20261114T030446Z` с сервера (только чтение, SHA-256 всех 6 файлов совпали).
+- Выполнены `python -m src.data.load_raw`, `python -m src.etl_pipeline` (без шага `src.data.embeddings`) и `python -m src.data.control_report`. Все 9 контрольных срезов совпали с `+0,00 % OK`; SQL и Python-эталон меток — `0` расхождений.
+- Оформлены зависимости в [requirements/shutkin.txt](../../requirements/shutkin.txt) без изменения общего `requirements.txt`.
+- Подготовлены требования [docs/requirements/shutkin.md](../requirements/shutkin.md) (1.1), гипотезы Г1–Г4 и план A/B-теста Э5 [docs/hypotheses_ab/shutkin.md](../hypotheses_ab/shutkin.md) (1.3).
+- Выполнены и очищены от вывода (`nbstripout`) 4 ноутбука в [notebooks/shutkin/](../../notebooks/shutkin/): `01_data_preparation.ipynb` (2.1 EDA + 4 графика PNG), `02_baseline_model.ipynb` (3.1 LogReg), `03_model_experiments.ipynb` (3.2 Optuna по 4 алгоритмам с 5-fold `StratifiedGroupKFold`), `04_final_model.ipynb` (3.3 LightGBM + SHAP + Permutation Importance + калибровка).
+- Экспортирована модель `models/engagement/v1/` (`model.joblib`, `metadata.json`), написаны общий модуль [common.py](../../src/models/engagement/common.py), скрипт инференса [predict.py](../../src/models/engagement/predict.py) и тесты [test_engagement.py](../../tests/test_engagement.py).
+- Подготовлен итоговый отчёт [shutkin_step1_report.md](shutkin_step1_report.md).
+
+**Цифры:**
+- Слой данных: зрелых постов `151 763` (`309` сообществ); `(Ш) main, V >= 100` (все посты) — `105 370` постов, `282` сообщества, `y = 1`: `49,21 %`; основной режим без повторов текста (`flag_dup_text = false`) с пересчётом медиан — `90 111` постов, `279` сообществ, `y = 1`: `49,09 %`.
+- Бейзлайн `LogisticRegression` (отложенный тест 20 % сообществ, `18 224` поста): `ROC AUC = 0,5764` (Точка остановки 2 пройдена), `PR AUC = 0,5540`, `Precision@20% = 58,84 %`, `F1 = 0,5331`, `Brier = 0,2455`.
+- Эксперименты (5-fold `StratifiedGroupKFold` на dev `71 887` постов / `232` сообщества):
+  - `LogisticRegression`: `ROC AUC = 0,5706 ± 0,0107`
+  - `MLP`: `ROC AUC = 0,5712 ± 0,0105`
+  - `RandomForest`: `ROC AUC = 0,5841 ± 0,0107`
+  - `LightGBM`: `ROC AUC = 0,5875 ± 0,0100`, `PR AUC = 0,5710 ± 0,0078`, `Precision@20% = 59,34 % ± 0,69 %`
+- Финальная модель `LightGBM v1`:
+  - Отложенный тест (`18 224` поста, `47` сообществ): `ROC AUC = 0,5933` (95 % бутстреп-ДИ `[0,5574; 0,6286]`), `PR AUC = 0,5658`, `Precision@20% = 58,40 %`, `F1 = 0,5587` (`thr=0,50`) / `0,5905` (`thr=0,480`), `Brier = 0,2436`, `within-community mean AUC = 0,5555`.
+  - Временное разбиение (последние 20 % каждого сообщества, `18 145` постов): `ROC AUC = 0,6325`, `PR AUC = 0,5664`, `Precision@20% = 61,37 %`, `Brier = 0,2334`.
+  - Режим «все посты» (`20 170` тест): `ROC AUC = 0,5921`, `PR AUC = 0,5753`, `Precision@20% = 60,01 %`.
+  - Латентность инференса: `1,90 мс` / `2,43 мс` (1 пост), `2,11 мс` / `2,56 мс` (10 вариантов).
+  - Тесты: `46 passed`, покрытие `84 %`, `ruff check .` без замечаний.
+
+**Не получилось / ограничения:**
+- Выгрузка на сервере не содержала отдельного файла `SHA256SUMS`; целостность проверена побайтовым сравнением `sha256sum` на сервере и `shasum -a 256` локально.
+- Эмбеддинги текстов и VLM-признаки не использовались (файлы находятся у Андрея), из-за чего потолок качества по табличным метапризнакам ограничен: цель `Precision@20% >= 60,0 %` не достигнута на основном отложенном тесте (`58,40 %`), хотя достигнута на временном разбиении (`61,37 %`) и полном пуле (`60,01 %`).
+- Отдельная модель для пула `clip` (`18 559` постов) и блоки 4–6 не выполнялись в рамках текущего шага.
+- В CI (`.github/workflows/ci.yml`) устанавливается только `requirements.txt` без `requirements/shutkin.txt`, поэтому тест загрузки реального `model.joblib` (`lightgbm`) использует `pytest.importorskip("lightgbm")` в окружении без `lightgbm`, тогда как тесты схемы, сплитов, валидации SHA-256 и предсказания на mock-артефакте проходят всегда.
