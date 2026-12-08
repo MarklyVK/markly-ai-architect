@@ -1,0 +1,166 @@
+{
+  "model_name": "engagement_lgbm_v1",
+  "task": "shutkin_engagement_main_nodup",
+  "algorithm": "LGBMClassifier",
+  "created_at_utc": "2026-12-07T13:10:34.002399+00:00",
+  "git_sha": "4a32db53e2000925bd8f4e591b27da088b150101",
+  "seed": 20261207,
+  "model_file": "model.joblib",
+  "model_sha256": "e1344fc4797451fdd01b478f57eaa6e4c1083c1beb9ca367fe2340bff39c5684",
+  "model_size_bytes": 332402,
+  "features": [
+    "modality",
+    "stratum",
+    "size_bucket",
+    "mod_text",
+    "mod_image",
+    "mod_video",
+    "mod_clip",
+    "n_photo",
+    "n_video",
+    "n_clip",
+    "n_attachments",
+    "has_link",
+    "has_poll",
+    "has_audio",
+    "has_doc",
+    "video_duration_s",
+    "has_text",
+    "text_len",
+    "log_text_len",
+    "n_words",
+    "n_lines",
+    "n_emoji",
+    "n_hashtags",
+    "n_mentions",
+    "n_urls",
+    "n_questions",
+    "n_exclamations",
+    "publish_hour",
+    "publish_dow",
+    "is_weekend",
+    "is_repost",
+    "marked_as_ads",
+    "size_bucket_ord",
+    "log_members",
+    "hours_since_prev_post",
+    "n_posts_prev_7d",
+    "has_full_7d_history"
+  ],
+  "n_features": 37,
+  "threshold": 0.48,
+  "default_threshold": 0.5,
+  "best_params": {
+    "n_estimators": 150,
+    "learning_rate": 0.02714504583353001,
+    "num_leaves": 46,
+    "max_depth": 8,
+    "min_child_samples": 51,
+    "subsample": 0.6949929295671814,
+    "colsample_bytree": 0.943370224462515,
+    "reg_alpha": 0.003465589694762966,
+    "reg_lambda": 0.04834426634328457
+  },
+  "data_counts": {
+    "nodup_main_total": 90111,
+    "nodup_communities": 279,
+    "dev_posts": 71887,
+    "dev_communities": 232,
+    "test_posts": 18224,
+    "test_communities": 47
+  },
+  "metrics": {
+    "cv_5fold_dev": {
+      "roc_auc": {
+        "mean": 0.5874805284657462,
+        "std": 0.009954770325949432
+      },
+      "pr_auc": {
+        "mean": 0.5709893381607445,
+        "std": 0.00779811595450093
+      },
+      "precision_at_20": {
+        "mean": 0.5934068500999298,
+        "std": 0.006949890407276077
+      },
+      "f1": {
+        "mean": 0.532060143100194,
+        "std": 0.057010014594051875
+      },
+      "brier": {
+        "mean": 0.24511239072219387,
+        "std": 0.0015282302118311522
+      },
+      "within_auc": {
+        "mean": 0.5697455883848044,
+        "std": 0.015739343994638683
+      }
+    },
+    "holdout_test_thr_05": {
+      "n": 18224,
+      "base_rate": 0.4841417910447761,
+      "roc_auc": 0.5932612436553306,
+      "pr_auc": 0.5658181730401909,
+      "precision_at_20": 0.58397365532382,
+      "f1": 0.5586749017405952,
+      "accuracy": 0.5687006145741879,
+      "brier": 0.2435706239290684
+    },
+    "holdout_test_tuned_thr": {
+      "n": 18224,
+      "base_rate": 0.4841417910447761,
+      "roc_auc": 0.5932612436553306,
+      "pr_auc": 0.5658181730401909,
+      "precision_at_20": 0.58397365532382,
+      "f1": 0.5905471093184403,
+      "accuracy": 0.5655179982440738,
+      "brier": 0.2435706239290684
+    },
+    "holdout_within_community_auc": {
+      "n_communities": 47,
+      "mean_auc": 0.5554852452851364,
+      "median_auc": 0.5688405797101449
+    },
+    "holdout_bootstrap_g1": {
+      "roc_auc": 0.5932612436553306,
+      "ci_low": 0.5574361023552108,
+      "ci_high": 0.6286404507531638,
+      "std": 0.017755369743009695,
+      "p_value_le_05": 0.0,
+      "n_boot": 2000
+    },
+    "temporal_holdout": {
+      "n": 18145,
+      "base_rate": 0.4428768255717829,
+      "roc_auc": 0.6325498002583193,
+      "pr_auc": 0.5663612581024984,
+      "precision_at_20": 0.6136676770460182,
+      "f1": 0.5378395451674036,
+      "accuracy": 0.5968035271424635,
+      "brier": 0.23343362244307242
+    },
+    "all_posts_check": {
+      "n": 20170,
+      "base_rate": 0.485572632622707,
+      "roc_auc": 0.5920947373645753,
+      "pr_auc": 0.5752991347317437,
+      "precision_at_20": 0.6001487357461577,
+      "f1": 0.5636724565756824,
+      "accuracy": 0.5641051065939514,
+      "brier": 0.24299609432206612
+    }
+  },
+  "latency_ms": {
+    "one_post": 1.898,
+    "ten_posts": 2.108
+  },
+  "versions": {
+    "python": "3.12.16",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.9.1",
+    "lightgbm": "4.7.0",
+    "joblib": "1.6.0",
+    "shap": "0.54.1"
+  }
+}

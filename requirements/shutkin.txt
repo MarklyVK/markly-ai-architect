@@ -1,0 +1,11 @@
+# Дополнительные зависимости для задачи Алексея Шуткина (модули 2/5: вовлечённость поста).
+# Устанавливаются поверх общего requirements.txt:
+#   pip install -r requirements.txt -r requirements/shutkin.txt
+# На macOS для lightgbm требуется системный пакет libomp (brew install libomp).
+catboost==1.2.10
+lightgbm==4.7.0
+optuna==5.1.0
+scipy==1.18.1
+seaborn==0.13.2
+shap==0.54.1
+statsmodels==0.15.0
