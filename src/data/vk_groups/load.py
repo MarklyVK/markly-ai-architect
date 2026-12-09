@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import os
-import random
 import re
 import unicodedata
 from collections import Counter
@@ -12,11 +11,12 @@ from pathlib import Path
 import psycopg
 from dotenv import dotenv_values
 from openpyxl import load_workbook
+from sklearn.model_selection import StratifiedGroupKFold
 
 ROOT = Path(__file__).resolve().parents[3]
 RAW_DIR = ROOT / "data/raw/vk_groups_dataset"
 SOURCE = RAW_DIR / "vk_groups_dataset.xlsx"
-SEED = 20261207
+SEED = 2026
 HEADERS = ("ID_группы", "Название", "ID_города", "Город", "Описание", "Признак")
 TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 LATIN = re.compile(r"[a-z]")
@@ -100,7 +100,8 @@ def prepare_layers(raw):
         ]
         clean_words = clean_title + clean_description
         masked = " ".join(clean_words)
-        group_hash = hashlib.sha256(masked.encode("utf-8")).hexdigest()
+        group_key = masked or f"\0{key}"
+        group_hash = hashlib.sha256(group_key.encode("utf-8")).hexdigest()
         alphabetic = sum(char.isalpha() for char in masked)
         latin_ratio = len(LATIN.findall(masked)) / alphabetic if alphabetic else 0.0
         features.append((
@@ -112,15 +113,20 @@ def prepare_layers(raw):
             len(labels_by_id[key]) > 1, text_counts[text] > 1, y,
         ))
 
-    groups = sorted({row[-1] for row in features})
-    if len(groups) < 2:
-        raise ValueError("At least two masked text groups are required for a holdout")
-    random.Random(SEED).shuffle(groups)
-    test_groups = set(groups[:(len(groups) + 4) // 5])
-    split_features = [
-        (*row, "test" if row[-1] in test_groups else "train") for row in features
-    ]
-    return cleaned, split_features
+    labels = [row[-2] for row in features]
+    groups = [row[-1] for row in features]
+    splitter = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=SEED)
+    for train, test in splitter.split(groups, labels, groups):
+        test_share = len(test) / len(features)
+        train_y1 = sum(labels[index] for index in train) / len(train)
+        test_y1 = sum(labels[index] for index in test) / len(test)
+        if 0.19 <= test_share <= 0.21 and abs(train_y1 - test_y1) <= 0.01:
+            test_groups = {groups[index] for index in test}
+            split_features = [
+                (*row, "test" if row[-1] in test_groups else "train") for row in features
+            ]
+            return cleaned, split_features
+    raise ValueError("No fold meets the holdout size and class balance requirements")
 
 
 def load(raw, cleaned, features):
