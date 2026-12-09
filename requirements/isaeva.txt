@@ -1,0 +1,8 @@
+ipykernel==7.4.0
+matplotlib==3.11.2
+nbconvert==7.17.2
+nbformat==5.11.1
+nbstripout==0.9.2
+openpyxl==3.1.5
+psycopg[binary]==3.3.10
+python-dotenv==1.2.4
