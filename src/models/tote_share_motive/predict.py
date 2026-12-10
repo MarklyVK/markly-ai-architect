@@ -90,9 +90,9 @@ class ToteSharePredictor:
         prep, clf = self.model.named_steps["prep"], self.model.named_steps["clf"]
         contrib = clf.booster_.predict(np.asarray(prep.transform(x)), pred_contrib=True)[:, :-1]
         names = [n.split("__", 1)[1] for n in prep.get_feature_names_out()]
+        one_hot = (*CAT_FEATURES, "publish_hour", "publish_dow")
         source = [
-            next((f for f in self.features if n == f or n.startswith(f + "_") and
-                  f in (*CAT_FEATURES, "publish_hour", "publish_dow")), n)
+            n if n in self.features else next(f for f in one_hot if n.startswith(f + "_"))
             for n in names
         ]
         out = pd.DataFrame(contrib, columns=source).T.groupby(level=0, sort=False).sum().T
