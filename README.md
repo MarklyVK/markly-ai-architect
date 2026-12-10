@@ -51,7 +51,7 @@ Markly — система аналитики и управления конте�
 
 - [Правила для агентов](RULES.md)
 - [Порядок работы](CONTRIBUTING.md)
-- [Архитектура (предварительная, v2)](docs/architecture.md)
+- [Архитектура системы (v3)](docs/architecture.md) и [диаграмма](docs/architecture.png)
 - [Согласование системы (v1)](docs/agreement.md)
 - [Журнал решений](docs/decisions.md)
 
