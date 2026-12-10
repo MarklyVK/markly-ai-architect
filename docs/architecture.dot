@@ -1,0 +1,131 @@
+// Markly — архитектура системы v3 (10.12.2026). Описание: docs/architecture.md
+// Сборка: dot -Tpng -Gdpi=200 docs/architecture.dot -o docs/architecture.png
+//         dot -Tsvg docs/architecture.dot -o docs/architecture.svg
+digraph markly {
+  graph [rankdir=TB, fontname="DejaVu Sans", fontsize=22, nodesep=0.5, ranksep=0.9, newrank=true,
+         labelloc=t, label="Markly — архитектура системы (v3, 10.12.2026)\nсерый пунктир — после 15.12\n ",
+         bgcolor=white, pad=0.3];
+  node  [shape=box, style="rounded,filled", fillcolor=white, color="#37474f", fontname="DejaVu Sans", fontsize=15, margin="0.14,0.08"];
+  edge  [fontname="DejaVu Sans", fontsize=12.5, color="#546e7a", fontcolor="#263238", arrowsize=0.7];
+
+  subgraph cluster_sources {
+    label="Источники данных"; style="rounded,filled"; fillcolor="#e3f2fd"; color="#1565c0";
+    vk       [label="VK API → сборщик\nvk-research-collector"];
+    zenodo   [label="Открытый набор сообществ\nZenodo 10.5281/zenodo.18361974"];
+    calendar [label="Производственный\nкалендарь РФ (веб)"];
+    user     [label="Пользователь:\nпаспорт точки, фото"];
+  }
+
+  subgraph cluster_processing {
+    label="Обработка данных"; style="rounded,filled"; fillcolor="#fff8e1"; color="#ff8f00";
+    loaders  [label="Загрузчик панели\nsrc/data/load_raw.py"];
+    loadg    [label="Загрузчик сообществ\nsrc/data/vk_groups"];
+    scraper  [label="Скрейпер календаря"];
+    etl      [label="ETL и признаки\netl_pipeline.py, src/features"];
+    producer [label="Producer\n(повторы, DLQ)"];
+    kafka    [label="Kafka\npost-metrics, .dlq", shape=cds, style=filled];
+    consumer [label="Consumer\nгруппа metrics-writer"];
+    material [label="Материализация\noffline → online"];
+  }
+
+  subgraph cluster_storage {
+    label="Хранилища данных"; style="rounded,filled"; fillcolor="#e8f5e9"; color="#2e7d32";
+    raw      [label="PostgreSQL: Raw", shape=cylinder, style=filled];
+    cleaned  [label="PostgreSQL: Cleaned", shape=cylinder, style=filled];
+    features [label="PostgreSQL: Features\n(Feature Store offline)", shape=cylinder, style=filled];
+    enriched [label="PostgreSQL: Enriched", shape=cylinder, style=filled];
+    rawstream [label="PostgreSQL: Raw\npost_metrics_stream", shape=cylinder, style=filled];
+    redis    [label="Redis\n(Feature Store online)", shape=cylinder, style=filled];
+  }
+
+  subgraph cluster_training {
+    label="ML: обучение"; style="rounded,filled"; fillcolor="#f3e5f5"; color="#6a1b9a";
+    train     [label="Ноутбуки 01–04\nscikit-learn, LightGBM,\nOptuna, групповая CV"];
+    artifacts [label="Артефакты models/*/v1\nmodel.joblib + metadata.json (SHA-256)", shape=folder, style=filled];
+  }
+
+  subgraph cluster_mleval {
+    label="ML: оценка и мониторинг"; style="rounded,filled"; fillcolor="#fce4ec"; color="#ad1457";
+    eval    [label="Оценка: отложенный тест\nROC AUC: ЦА 0,992\nвовлечённость 0,593\nмотив поделиться 0,558"];
+    drift   [label="Мониторинг моделей:\nраспределение скоров\n(порог тревоги PSI > 0,2)"];
+    retrain [label="План переобучения\n(вручную) → v2"];
+    psi     [label="Автоматический PSI\nи оповещения", style="rounded,dashed", color="#9e9e9e", fontcolor="#616161"];
+  }
+
+  subgraph cluster_serving {
+    label="Обслуживание модели (API)"; style="rounded,filled"; fillcolor="#e0f7fa"; color="#00838f";
+    ml [label="ml-service (FastAPI)\n/v1/target-audience/predict\n/v1/posts/score · /v1/models\n/health · /metrics", penwidth=2];
+  }
+
+  subgraph cluster_product {
+    label="Продукт (закрытый репозиторий markly-platform)"; style="rounded,filled"; fillcolor="#eceff1"; color="#455a64";
+    web    [label="web (Next.js)\nкабинет"];
+    core   [label="core (Django + DRF)\nточки, проекты, кредиты"];
+    gen    [label="generation (FastAPI + Celery)\nмаршрутизатор моделей,\nпроверка фактов"];
+    coredb [label="PostgreSQL и Redis\nпродукта", shape=cylinder, style=filled];
+    ext    [label="Внешние модели:\nтекст и картинки"];
+s3       [label="S3: медиа и бэкапы", shape=cylinder, style="filled,dashed", color="#9e9e9e", fontcolor="#616161"];
+    video  [label="Видео и render", style="rounded,dashed", color="#9e9e9e", fontcolor="#616161"];
+    publ   [label="publisher и мини-приложения\nVK / MAX / TG", style="rounded,dashed", color="#9e9e9e", fontcolor="#616161"];
+  }
+
+  subgraph cluster_sysmon {
+    label="Мониторинг системы"; style="rounded,filled"; fillcolor="#fbe9e7"; color="#d84315";
+    prom    [label="Prometheus"];
+    grafana [label="Grafana\nRPS, p95, ошибки,\nскоры, расходы"];
+  }
+
+  {rank=same; cleaned; enriched; features}
+
+  {rank=same; material; producer}
+  material -> producer [style=invis];
+
+  // источники → обработка → хранилища
+  vk       -> loaders [label=" посты, замеры (parquet)"];
+  zenodo   -> loadg   [label=" сообщества (XLSX)"];
+  calendar -> scraper [label=" праздничные дни"];
+  loaders  -> raw     [label=" строки\nпанели"];
+  loadg    -> raw     [label=" строки\nнабора"];
+  raw      -> etl     [label=" посты и замеры"];
+  etl      -> cleaned [label=" очищенные\nпосты"];
+  etl      -> features [headlabel="признаки,\nметки", labeldistance=6, labelangle=40];
+  etl      -> enriched [label=" история сообществ"];
+  scraper  -> features [taillabel="is_holiday", labeldistance=5, labelangle=-20];
+  features -> material [label=" признаки"];
+  material -> redis   [label=" ключ → значения"];
+
+  // потоковая ветка
+  cleaned  -> producer [label=" замеры метрик"];
+  producer -> kafka    [label=" события JSON"];
+  kafka    -> consumer [label=" пачки событий"];
+  consumer -> rawstream [label=" метрики без дублей"];
+
+  // обучение и оценка
+  features -> train     [taillabel="признаки\nи метки", labeldistance=5, labelangle=-30];
+  enriched -> train     [taillabel="статистики", labeldistance=5, labelangle=-25];
+  train    -> artifacts [label=" модель и метаданные"];
+  train    -> eval      [label=" прогнозы на тесте"];
+  artifacts -> ml       [label=" 3 модели + версии"];
+  ml       -> drift     [label=" скоры моделей"];
+  drift    -> retrain   [label=" сигнал смещения"];
+  drift    -> psi       [style=dashed, color="#9e9e9e"];
+  train    -> retrain   [dir=back, label=" запуск переобучения"];
+
+  // продукт
+  user -> web    [constraint=false, label=" паспорт, фото"];
+  web  -> core   [label=" запросы /api/v1"];
+  core -> coredb [label=" точки, проекты"];
+  core -> gen    [label="    паспорт + аудитория"];
+  gen  -> ext    [minlen=0, label=" запрос с фактами ⇄\n тексты, картинки", dir=both];
+  core -> ml     [label=" названия и описания\n сообществ ⇄ баллы ЦА"];
+  gen  -> ml     [label=" тексты вариантов ⇄ оценки"];
+  zenodo -> core [constraint=false, label=" каталог сообществ"];
+  gen  -> video  [minlen=2, label=" сценарий", style=dashed, color="#9e9e9e"];
+  core -> publ   [label=" готовый пост", style=dashed, color="#9e9e9e"];
+  coredb -> s3   [label=" файлы, бэкапы", style=dashed, color="#9e9e9e"];
+
+  // мониторинг системы
+  ml      -> prom    [label=" /metrics"];
+  gen     -> prom    [label=" /metrics"];
+  prom    -> grafana [label=" временные ряды"];
+}
