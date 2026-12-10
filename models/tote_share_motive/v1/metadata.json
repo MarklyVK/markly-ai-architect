@@ -1,0 +1,230 @@
+{
+  "model_name": "tote_share_motive_lgbm_v1",
+  "task": "sokolov_tote_main_max_l10",
+  "algorithm": "LGBMClassifier",
+  "created_at_utc": "2026-12-10T13:40:05+00:00",
+  "git_sha": "956e51c9a9c0053b96cc8d446a1480099873d9a5",
+  "seed": 20261204,
+  "model_file": "model.joblib",
+  "model_sha256": "e20008b8c9e7e67c2ef39b235b883d01f530250ec4d1d30347752bb65d7f0304",
+  "model_size_bytes": 142340,
+  "features": [
+    "modality",
+    "stratum",
+    "size_bucket",
+    "mod_text",
+    "mod_image",
+    "mod_video",
+    "n_photo",
+    "n_video",
+    "n_attachments",
+    "has_link",
+    "has_poll",
+    "has_audio",
+    "has_doc",
+    "video_duration_s",
+    "has_text",
+    "text_len",
+    "log_text_len",
+    "n_words",
+    "n_lines",
+    "n_emoji",
+    "n_hashtags",
+    "n_mentions",
+    "n_urls",
+    "n_questions",
+    "n_exclamations",
+    "publish_hour",
+    "publish_dow",
+    "is_weekend",
+    "size_bucket_ord",
+    "log_members",
+    "hours_since_prev_post",
+    "n_posts_prev_7d",
+    "has_full_7d_history"
+  ],
+  "n_features": 33,
+  "threshold": 0.5,
+  "best_params": {
+    "n_estimators": 100,
+    "learning_rate": 0.046796901247835775,
+    "num_leaves": 29,
+    "min_child_samples": 21,
+    "subsample": 0.5946639357427509,
+    "colsample_bytree": 0.712929983190478,
+    "reg_lambda": 0.0012007679852084811
+  },
+  "data_counts": {
+    "total": 44834,
+    "communities": 226,
+    "dev_posts": 35858,
+    "dev_communities": 188,
+    "test_posts": 8976,
+    "test_communities": 38
+  },
+  "metrics": {
+    "cv_mean": {
+      "roc_auc": 0.5665,
+      "pr_auc": 0.5494,
+      "precision_at_20": 0.5763,
+      "f1": 0.5137,
+      "accuracy": 0.5486,
+      "brier": 0.2473,
+      "within_auc": 0.5688
+    },
+    "cv_std": {
+      "roc_auc": 0.0189,
+      "pr_auc": 0.0173,
+      "precision_at_20": 0.0211,
+      "f1": 0.0685,
+      "accuracy": 0.0113,
+      "brier": 0.0027,
+      "within_auc": 0.0134
+    },
+    "test_thr_05": {
+      "n": 8976.0,
+      "base_rate": 0.491,
+      "roc_auc": 0.5583,
+      "pr_auc": 0.5465,
+      "precision_at_20": 0.5827,
+      "f1": 0.4921,
+      "accuracy": 0.5375,
+      "brier": 0.2471,
+      "within_auc": 0.5598
+    },
+    "test_tuned_thr": {
+      "n": 8976.0,
+      "base_rate": 0.491,
+      "roc_auc": 0.5583,
+      "pr_auc": 0.5465,
+      "precision_at_20": 0.5827,
+      "f1": 0.4921,
+      "accuracy": 0.5375,
+      "brier": 0.2471,
+      "within_auc": 0.5598
+    },
+    "bootstrap_g1": {
+      "roc_auc": 0.5583,
+      "ci_low": 0.5296,
+      "ci_high": 0.5813,
+      "std": 0.0132,
+      "p_value_le_05": 0.0,
+      "n_boot": 2000.0
+    },
+    "vs_logreg": {
+      "delta": 0.0122,
+      "ci_low": -0.0136,
+      "ci_high": 0.0597,
+      "p_value_le_0": 0.2135
+    },
+    "sensitivity": {
+      "основная: max, L>=10": {
+        "posts": 44834.0,
+        "communities": 226.0,
+        "y1": 0.4917,
+        "test_posts": 8976.0,
+        "roc_auc": 0.5583,
+        "ci_low": 0.5296,
+        "ci_high": 0.5813,
+        "precision_at_20": 0.5827,
+        "within_auc": 0.5598,
+        "cv_roc_auc": 0.5665
+      },
+      "по времени": {
+        "posts": 44834.0,
+        "communities": 226.0,
+        "y1": 0.4917,
+        "test_posts": 9059.0,
+        "roc_auc": 0.6176,
+        "ci_low": 0.5922,
+        "ci_high": 0.6432,
+        "precision_at_20": 0.6322,
+        "within_auc": 0.5812
+      },
+      "L>=5": {
+        "posts": 58819.0,
+        "communities": 249.0,
+        "y1": 0.4872,
+        "test_posts": 11565.0,
+        "roc_auc": 0.5295,
+        "ci_low": 0.4952,
+        "ci_high": 0.5658,
+        "precision_at_20": 0.5551,
+        "within_auc": 0.5371,
+        "cv_roc_auc": 0.5682
+      },
+      "L>=20": {
+        "posts": 32006.0,
+        "communities": 199.0,
+        "y1": 0.4933,
+        "test_posts": 6471.0,
+        "roc_auc": 0.5624,
+        "ci_low": 0.5296,
+        "ci_high": 0.5921,
+        "precision_at_20": 0.5649,
+        "within_auc": 0.545,
+        "cv_roc_auc": 0.5451
+      },
+      "режим first": {
+        "posts": 44374.0,
+        "communities": 226.0,
+        "y1": 0.4914,
+        "test_posts": 8843.0,
+        "roc_auc": 0.5589,
+        "ci_low": 0.5325,
+        "ci_high": 0.5859,
+        "precision_at_20": 0.5566,
+        "within_auc": 0.5704,
+        "cv_roc_auc": 0.5611
+      },
+      "режим keep_all": {
+        "posts": 48641.0,
+        "communities": 230.0,
+        "y1": 0.4916,
+        "test_posts": 9845.0,
+        "roc_auc": 0.5845,
+        "ci_low": 0.5529,
+        "ci_high": 0.6082,
+        "precision_at_20": 0.613,
+        "within_auc": 0.5761,
+        "cv_roc_auc": 0.5504
+      },
+      "режим sum": {
+        "posts": 45770.0,
+        "communities": 228.0,
+        "y1": 0.4925,
+        "test_posts": 9072.0,
+        "roc_auc": 0.5446,
+        "ci_low": 0.5197,
+        "ci_high": 0.5703,
+        "precision_at_20": 0.5579,
+        "within_auc": 0.5737,
+        "cv_roc_auc": 0.5662
+      },
+      "режим sum + число копий": {
+        "posts": 45770.0,
+        "communities": 228.0,
+        "y1": 0.4925,
+        "test_posts": 9072.0,
+        "roc_auc": 0.546,
+        "ci_low": 0.5239,
+        "ci_high": 0.5724,
+        "precision_at_20": 0.5573,
+        "within_auc": 0.5653,
+        "cv_roc_auc": 0.5663
+      }
+    }
+  },
+  "versions": {
+    "python": "3.12.3",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.9.1",
+    "lightgbm": "4.7.0",
+    "joblib": "1.6.0"
+  },
+  "latency_ms": {
+    "one_post": 10.94,
+    "ten_posts": 10.57
+  }
+}
