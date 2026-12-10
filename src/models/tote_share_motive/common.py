@@ -7,8 +7,16 @@ V, L, R, C в признаки не входят. Метрики и разбие
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import psycopg
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from src.models.engagement import common as shared
 from src.utils.db import connect
@@ -57,3 +65,67 @@ def load_frame(
 def split_holdout(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """80 % сообществ на разработку и 20 % в отложенный тест (стратификация по y)."""
     return shared.split_group_holdout(df, target_col=TARGET, seed=SEED)
+
+
+TIME_CAT: tuple[str, ...] = shared.TIME_CAT_FEATURES
+PLAIN_NUM: tuple[str, ...] = tuple(c for c in NUM_FEATURES if c not in TIME_CAT)
+METRIC_NAMES = ("roc_auc", "pr_auc", "precision_at_20", "f1", "accuracy", "brier", "within_auc")
+
+
+def preprocessor(scale: bool = True, numeric: tuple[str, ...] = PLAIN_NUM) -> ColumnTransformer:
+    """One-hot для категорий (включая час и день недели); медиана и масштаб для чисел."""
+    steps = [("impute", SimpleImputer(strategy="median"))]
+    if scale:
+        steps.append(("scale", StandardScaler()))
+    return ColumnTransformer(
+        [
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+             list(CAT_FEATURES + TIME_CAT)),
+            ("num", Pipeline(steps), list(numeric)),
+        ]
+    )
+
+
+def make_logreg(c: float = 1.0) -> Pipeline:
+    return Pipeline(
+        [("prep", preprocessor()), ("clf", LogisticRegression(C=c, max_iter=5000))]
+    )
+
+
+def evaluate(y, prob, groups, threshold: float = 0.5) -> dict[str, float]:
+    """Все метрики из требований 1.1."""
+    out = shared.compute_binary_metrics(y, prob, threshold=threshold)
+    out["within_auc"] = shared.mean_within_community_auc(y, prob, groups)["mean_auc"]
+    return out
+
+
+def cv_folds(df: pd.DataFrame, n_splits: int = 5) -> list[tuple]:
+    """Фолды по сообществам на части разработки."""
+    cv = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=SEED)
+    return list(cv.split(df, df[TARGET], groups=df["community_key"]))
+
+
+def cross_validate(factory, df: pd.DataFrame, columns=FEATURE_COLUMNS):
+    """Вернуть (таблицу метрик по фолдам, out-of-fold вероятности)."""
+    rows, oof = [], np.zeros(len(df))
+    for train, valid in cv_folds(df):
+        model = factory().fit(df.iloc[train][list(columns)], df.iloc[train][TARGET])
+        va = df.iloc[valid]
+        oof[valid] = model.predict_proba(va[list(columns)])[:, 1]
+        rows.append(evaluate(va[TARGET], oof[valid], va["community_key"]))
+    return pd.DataFrame(rows)[list(METRIC_NAMES)], oof
+
+
+def subgroup_metrics(df: pd.DataFrame, prob, by: str, threshold: float = 0.5) -> pd.DataFrame:
+    """Метрики по подгруппам (модальность, тематика, размер сообщества)."""
+    d = df.assign(_p=np.asarray(prob))
+    rows = {}
+    for key, g in d.groupby(by):
+        both = g[TARGET].nunique() == 2
+        rows[key] = {
+            "n": len(g),
+            "base_rate": g[TARGET].mean(),
+            "roc_auc": roc_auc_score(g[TARGET], g["_p"]) if both else np.nan,
+            "accuracy": ((g["_p"] >= threshold).astype(int) == g[TARGET]).mean(),
+        }
+    return pd.DataFrame(rows).T
