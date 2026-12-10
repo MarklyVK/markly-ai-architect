@@ -16,7 +16,7 @@
 | `enriched.post_vlm_flags` | 9 635 |
 | `features.label_input` | 151 763 |
 | `features.labels_engagement` | 123 929 |
-| `features.labels_tote` | 194 766 |
+| `features.labels_tote` | 181 871 |
 | `features.post_features` | 151 763 |
 | `raw.communities` | 310 |
 | `raw.community_snapshots` | 1 860 |
@@ -76,12 +76,12 @@
 
 | Таблица | Порог | Пул | Постов | Сообществ | y=1 | y=0 | y=1, % |
 |---|---:|---|---:|---:|---:|---:|---:|
-| `labels_tote` | 5 | main | 65 468 | 251 | 31 675 | 33 793 | 48,38 |
-| `labels_tote` | 5 | clip | 18 916 | 135 | 9 255 | 9 661 | 48,93 |
-| `labels_tote` | 10 | main | 48 641 | 230 | 23 912 | 24 729 | 49,16 |
-| `labels_tote` | 10 | clip | 15 469 | 122 | 7 643 | 7 826 | 49,41 |
-| `labels_tote` | 20 | main | 34 064 | 204 | 16 820 | 17 244 | 49,38 |
-| `labels_tote` | 20 | clip | 12 208 | 100 | 6 056 | 6 152 | 49,61 |
+| `labels_tote` | 5 | main | 58 819 | 249 | 28 658 | 30 161 | 48,72 |
+| `labels_tote` | 5 | clip | 18 756 | 135 | 9 182 | 9 574 | 48,96 |
+| `labels_tote` | 10 | main | 44 834 | 226 | 22 045 | 22 789 | 49,17 |
+| `labels_tote` | 10 | clip | 15 340 | 121 | 7 585 | 7 755 | 49,45 |
+| `labels_tote` | 20 | main | 32 006 | 199 | 15 787 | 16 219 | 49,33 |
+| `labels_tote` | 20 | clip | 12 116 | 98 | 6 015 | 6 101 | 49,65 |
 | `labels_engagement` | 100 | main | 105 370 | 282 | 51 851 | 53 519 | 49,21 |
 | `labels_engagement` | 100 | clip | 18 559 | 134 | 9 241 | 9 318 | 49,79 |
 
@@ -89,5 +89,5 @@
 
 | Метки | Постов (объединение) | Расхождений |
 |---|---:|---:|
-| tote, порог 10 | 64 110 | 0 |
+| tote, порог 10 | 60 174 | 0 |
 | engagement, порог 100 | 123 929 | 0 |

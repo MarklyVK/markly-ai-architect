@@ -153,6 +153,46 @@ def _load_sample_into_label_input(conn) -> pd.DataFrame:
     return df
 
 
+@pytest.mark.parametrize("mode", ["max", "first", "sum", "keep_all"])
+def test_dedup_modes_sql_matches_python(pg_conn, mode):
+    for name in ("schema.sql", "layers.sql", "feature_store.sql"):
+        run_sql_file(pg_conn, SQL_DIR / name)
+    rng = np.random.default_rng(7)
+    n = 200
+    df = pd.DataFrame({
+        "post_key": [f"p{i:03d}" for i in range(n)],
+        "community_key": rng.choice(["a", "b"], n),
+        "pool": "main",
+        "modality": "image",
+        "views": rng.integers(1, 20, n) * 100,
+        "likes": rng.integers(5, 60, n),
+        "reposts": rng.integers(0, 30, n),
+        "comments": 0,
+        "is_repost": False,
+        "marked_as_ads": False,
+        "flag_dup_text": False,
+        "flag_outlier_views": False,
+        "dup_key": [f"t{i}" if i < 40 else None for i in rng.integers(0, 90, n)],
+        "published_at": pd.Timestamp("2026-01-01", tz="UTC")
+        + pd.to_timedelta(rng.permutation(n), unit="h"),
+    })
+    rows = ([v.item() if hasattr(v, "item") else v for v in r]
+            for r in df.itertuples(index=False, name=None))
+    etl_pipeline.copy_rows(pg_conn, "features.label_input", list(df.columns), rows)
+    sql_df = etl_pipeline.read_df(
+        pg_conn,
+        "SELECT post_key, y_tote, likes, reposts, n_copies "
+        "FROM features.fn_label_tote(10, 10, true, %s)",
+        (mode,),
+    )
+    ref = label_tote(df, 10, dedup_mode=mode)
+    merged = ref.merge(sql_df, on="post_key", how="outer", suffixes=("", "_sql"))
+    assert len(merged) == len(ref) == len(sql_df) > 0
+    assert (merged["y"] == merged["y_tote"]).all()
+    for col in ("likes", "reposts", "n_copies"):
+        assert (merged[col] == merged[f"{col}_sql"]).all()
+
+
 @pytest.mark.skipif(not SAMPLE.exists(), reason="нет data/samples")
 @pytest.mark.parametrize("min_posts", [1, 3])
 def test_label_functions_on_samples_match_python(pg_conn, min_posts):
