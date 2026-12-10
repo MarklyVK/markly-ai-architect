@@ -9,6 +9,8 @@
 (пул, сообщество) с числом постов < min_posts исключаются.
 (А) TOTE «мотив поделиться»: ratio = R / L, порог по L (лайки).
 (Ш) вовлечённость:           ratio = L / V, порог по V (просмотры).
+
+Повторы текста (dedup_mode) — см. apply_dedup: для (А) по умолчанию max, для (Ш) keep_all.
 """
 
 from __future__ import annotations
@@ -26,6 +28,44 @@ def is_above(ratio: pd.Series, median: pd.Series) -> pd.Series:
     return (ratio - median) > (REL_TOL * median.abs() + ABS_TOL)
 
 
+DEDUP_MODES = ("max", "first", "sum", "keep_all")
+
+
+def apply_dedup(df: pd.DataFrame, mode: str) -> pd.DataFrame:
+    """Обработать повторы текста внутри (пул, сообщество); добавить колонку n_copies.
+
+    Повторы — строки с одинаковым непустым dup_key (если колонки нет, повторов нет).
+    max — копия с максимальными V, затем L, затем самая ранняя; first — первая публикация;
+    sum — первая публикация, V/L/R/C суммируются по копиям; keep_all — без изменений.
+    """
+    if mode not in DEDUP_MODES:
+        raise ValueError(f"dedup_mode должен быть одним из {DEDUP_MODES}, получено {mode!r}")
+    d = df.copy()
+    d["n_copies"] = 1
+    if mode == "keep_all" or "dup_key" not in d.columns:
+        return d
+    dup = d[d["dup_key"].notna()].copy()
+    if dup.empty:
+        return d
+    keys = ["pool", "community_key", "dup_key"]
+    time_cols = [c for c in ("published_at", "post_key") if c in dup.columns]
+    max_cols = [c for c in ("views", "likes") if c in dup.columns] if mode == "max" else []
+    dup = dup.sort_values(
+        max_cols + time_cols,
+        ascending=[False] * len(max_cols) + [True] * len(time_cols),
+        na_position="last",
+        kind="mergesort",
+    )
+    groups = dup.groupby(keys, sort=False)
+    dup["n_copies"] = groups["dup_key"].transform("size")
+    if mode == "sum":
+        for col in ("views", "likes", "reposts", "comments"):
+            if col in dup.columns:
+                dup[col] = groups[col].transform("sum", min_count=1)
+    kept = dup.drop_duplicates(keys, keep="first")
+    return pd.concat([d[d["dup_key"].isna()], kept])
+
+
 def label_by_group_median(
     df: pd.DataFrame,
     num_col: str,
@@ -34,11 +74,13 @@ def label_by_group_median(
     min_posts: int = 10,
     group_cols: tuple[str, ...] = ("pool", "community_key"),
     exclude_reposts_ads: bool = True,
+    dedup_mode: str = "keep_all",
 ) -> pd.DataFrame:
-    """Вернуть строки, вошедшие в разметку, с колонками ratio, group_median, n_group, y."""
+    """Вернуть строки разметки с колонками ratio, group_median, n_group, y, n_copies."""
     d = df.copy()
     if exclude_reposts_ads:
         d = d[~d["is_repost"].astype(bool) & ~d["marked_as_ads"].astype(bool)]
+    d = apply_dedup(d, dedup_mode)
     d = d[d[den_col].notna() & d[num_col].notna() & (d[den_col] >= min_den) & (d[den_col] > 0)]
     d = d.copy()
     d["n_group"] = d.groupby(list(group_cols))[den_col].transform("size")
@@ -50,11 +92,16 @@ def label_by_group_median(
 
 
 def label_tote(
-    df: pd.DataFrame, min_likes: int = 10, min_posts: int = 10, exclude_reposts_ads: bool = True
+    df: pd.DataFrame,
+    min_likes: int = 10,
+    min_posts: int = 10,
+    exclude_reposts_ads: bool = True,
+    dedup_mode: str = "max",
 ) -> pd.DataFrame:
     """(А): y_tote = 1, если R/L > медианы R/L сообщества в пуле, при L >= min_likes."""
     return label_by_group_median(
-        df, "reposts", "likes", min_likes, min_posts, exclude_reposts_ads=exclude_reposts_ads
+        df, "reposts", "likes", min_likes, min_posts,
+        exclude_reposts_ads=exclude_reposts_ads, dedup_mode=dedup_mode,
     )
 
 

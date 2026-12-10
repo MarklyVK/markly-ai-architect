@@ -106,3 +106,41 @@ def test_engagement_rule_and_null_views():
     assert len(res) == 10  # V IS NULL и V < 100 не входят
     # L/V = 10/100 ... 10/1000 убывает: выше медианы — первые пять
     assert res.sort_values("views")["y"].tolist() == [1] * 5 + [0] * 5
+
+
+def dup_posts():
+    """10 уникальных постов и три копии одного текста (A — первая, B и C — с большими V)."""
+    base = make_posts("c1", [10] * 10, list(range(10))).assign(dup_key=None, published_at=range(10))
+    copies = make_posts("c1", [20, 30, 40], [20, 3, 4], views=[500, 2000, 2000])
+    copies = copies.assign(
+        post_key=["A", "B", "C"], dup_key="t", published_at=[20, 21, 22]
+    )
+    return pd.concat([base, copies], ignore_index=True)
+
+
+@pytest.mark.parametrize(
+    ("mode", "kept", "likes", "reposts", "copies"),
+    [("max", "C", 40, 4, 3), ("first", "A", 20, 20, 3), ("sum", "A", 90, 27, 3)],
+)
+def test_dedup_modes(mode, kept, likes, reposts, copies):
+    res = label_tote(dup_posts(), min_likes=10, dedup_mode=mode).set_index("post_key")
+    assert len(res) == 11
+    assert [k for k in ("A", "B", "C") if k in res.index] == [kept]
+    assert res.loc[kept, ["likes", "reposts", "n_copies"]].tolist() == [likes, reposts, copies]
+
+
+def test_dedup_keep_all_and_default():
+    assert len(label_tote(dup_posts(), min_likes=10, dedup_mode="keep_all")) == 13
+    assert len(label_tote(dup_posts(), min_likes=10)) == 11  # (А): по умолчанию max
+    eng = label_engagement(dup_posts(), min_views=100)  # (Ш): поведение не меняется
+    assert len(eng) == 13
+    with pytest.raises(ValueError, match="dedup_mode"):
+        label_tote(dup_posts(), dedup_mode="median")
+
+
+def test_dedup_recomputes_median_and_ignores_empty_text():
+    df = dup_posts()
+    med = {m: label_tote(df, dedup_mode=m)["group_median"].iloc[0]
+           for m in ("max", "first", "sum", "keep_all")}
+    assert med["first"] != med["max"]
+    assert len(label_tote(df.assign(dup_key=None), dedup_mode="max")) == 13
