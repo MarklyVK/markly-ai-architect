@@ -15,7 +15,7 @@ TOPIC_POST_METRICS_DLQ = "post-metrics.dlq"
 
 def compute_event_id(post_key: str, ts: datetime) -> str:
     """Детерминированный event_id = sha256(f'{post_key}|{ts.isoformat()}')."""
-    raw = f"{post_key}|{ts.isoformat()}".encode("utf-8")
+    raw = f"{post_key}|{ts.isoformat()}".encode()
     return hashlib.sha256(raw).hexdigest()
 
 
