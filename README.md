@@ -47,6 +47,13 @@ Markly — система аналитики и управления конте�
 
 Пока заглушка: кода системы ещё нет. Настройка окружения и тесты — в [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Feature Store (Offline PG + Online Redis)
+
+- **Offline (PostgreSQL):** `sql/feature_store.sql` (`features.post_features_store`, `features.calendar`, `features.backfill_post_features(from_ts, to_ts)`) и стадия ETL `python -m src.etl_pipeline --stage features`.
+- **Online (Redis):** `src/feature_store/materialize.py` (`feat:post:<post_key>`, `feat:community:<community_key>`, TTL 7 суток, ключ `meta`) и Python API `src/feature_store/client.py` (`get_post_features`, `get_community_features`, `get_many` с фоллбэком в PostgreSQL).
+- **Обогащение (WebScraping):** `src/feature_store/scrape_calendar.py` (производственный календарь РФ с проверкой `robots.txt`, rate-limit `<= 1 req/s`, кэшем на диск).
+- Подробности и команды: [src/feature_store/README.md](src/feature_store/README.md).
+
 ## Документы
 
 - [Правила для агентов](RULES.md)

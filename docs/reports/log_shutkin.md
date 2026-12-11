@@ -53,3 +53,9 @@
 - Создан модуль `src/feature_store/scrape_calendar.py`: проверка `robots.txt`, rate-limit `<= 1 req/s`, `User-Agent` проекта, кэширование HTML на диск (`data/processed/calendar_cache/`), парсинг таблиц `table.cal` с BeautifulSoup, загрузка в `features.calendar` (`upsert_calendar`) и расчёт `is_holiday` (`compute_is_holiday`).
 - **Источник:** `https://www.consultant.ru/law/ref/calendar/proizvodstvennye/{year}/`, **дата подготовки:** 2026-12-11.
 - **Заметка:** в изолированном контейнере нет доступа к внешней сети и PostgreSQL, поэтому полная выгрузка по сети и анализ доли вовлечённых постов в праздники выполняются на сервере с рабочей БД; парсер проверен на эталонном HTML-фрагменте.
+
+### Часть 4 — Тесты, документация и замер
+- Созданы тесты в `tests/feature_store/`: `test_materialize_and_client.py` (`fakeredis`, hit/miss/fallback), `test_scrape_calendar.py` (HTML-фрагмент без сети, `robots.txt` и кэш), `test_sql_backfill.py` (схема SQL и интеграционный `backfill_post_features` при наличии `TEST_DATABASE_URL`).
+- Создана документация `src/feature_store/README.md` и добавлен раздел в корневой `README.md`.
+- Замер материализации на `fakeredis`: `1051` ключ (`1000` постов + `50` сообществ + `meta`), `0.176` с (`feature_version='v1'`).
+- `ruff check src tests`: `All checks passed!`; `pytest -q`: `67 passed, 12 skipped in 6.50s` (интеграционные тесты БД пропускаются без `TEST_DATABASE_URL`).
