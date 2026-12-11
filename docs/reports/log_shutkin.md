@@ -39,3 +39,7 @@
 ### Часть 0 — CI
 - В `.github/workflows/ci.yml` добавлена установка `-r requirements/shutkin.txt`.
 - В `requirements/shutkin.txt` добавлены `beautifulsoup4==4.15.0`, `fakeredis==2.41.0`, `redis==8.2.0`, `requests==2.34.2`.
+
+### Часть 1 — Offline Feature Store (PostgreSQL)
+- В `sql/feature_store.sql` добавлены таблица `features.calendar (date, is_holiday, is_short_day)`, витрина `features.post_features_store` (с типами и `COMMENT ON`) и идемпотентная функция `features.backfill_post_features(from_ts, to_ts)` (`ON CONFLICT DO UPDATE`).
+- В `src/etl_pipeline.py` добавлен аргумент `--stage {all,features}` для запуска `python -m src.etl_pipeline --stage features`.

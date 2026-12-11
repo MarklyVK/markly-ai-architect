@@ -245,3 +245,123 @@ CREATE OR REPLACE VIEW features.v_train_engagement AS
 SELECT pf.*, l.y_eng
 FROM features.post_features pf
 JOIN features.labels_engagement l ON l.post_key = pf.post_key AND l.min_views = 100;
+
+------------------------------------------------------------------------------------------
+-- OFFLINE FEATURE STORE (пункт 4.1): календарь РФ и витрина features.post_features_store
+------------------------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS features.calendar (
+    date         date    PRIMARY KEY,
+    is_holiday   boolean NOT NULL DEFAULT false,
+    is_short_day boolean NOT NULL DEFAULT false
+);
+COMMENT ON TABLE features.calendar IS 'Производственный календарь РФ (выходные, праздничные и сокращённые дни)';
+COMMENT ON COLUMN features.calendar.date IS 'Календарная дата (Europe/Moscow)';
+COMMENT ON COLUMN features.calendar.is_holiday IS 'Выходной или праздничный нерабочий день';
+COMMENT ON COLUMN features.calendar.is_short_day IS 'Предпраздничный сокращённый рабочий день';
+
+CREATE TABLE IF NOT EXISTS features.post_features_store (
+    post_key              text             PRIMARY KEY,
+    community_key         text             NOT NULL,
+    published_at          timestamptz      NOT NULL,
+    pool                  text             NOT NULL,
+    modality              text             NOT NULL,
+    text_len              integer          NOT NULL,
+    log_text_len          double precision NOT NULL,
+    has_link              smallint         NOT NULL,
+    publish_hour          smallint         NOT NULL,
+    publish_dow           smallint         NOT NULL,
+    is_weekend            smallint         NOT NULL,
+    is_holiday            smallint         NOT NULL DEFAULT 0,
+    is_short_day          smallint         NOT NULL DEFAULT 0,
+    size_bucket           text             NOT NULL,
+    size_bucket_ord       smallint         NOT NULL,
+    log_members           double precision NOT NULL,
+    n_attachments         integer          NOT NULL,
+    n_words               integer          NOT NULL,
+    hours_since_prev_post double precision,
+    n_posts_prev_7d       integer          NOT NULL,
+    feature_version       text             NOT NULL DEFAULT 'v1',
+    updated_at            timestamptz      NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_post_features_store_ckey ON features.post_features_store (community_key, pool);
+CREATE INDEX IF NOT EXISTS ix_post_features_store_published ON features.post_features_store (published_at);
+
+COMMENT ON TABLE features.post_features_store IS 'Offline Feature Store постов: ключевые признаки до публикации + календарь РФ (без утечки метки)';
+COMMENT ON COLUMN features.post_features_store.post_key IS 'Ключ поста формата <vk_owner_id>_<vk_post_id>';
+COMMENT ON COLUMN features.post_features_store.community_key IS 'Ключ сообщества (community_vk_id::text)';
+COMMENT ON COLUMN features.post_features_store.published_at IS 'Время публикации поста (UTC)';
+COMMENT ON COLUMN features.post_features_store.pool IS 'Пул модели: main или clip';
+COMMENT ON COLUMN features.post_features_store.modality IS 'Модальность поста: text, image, video, clip';
+COMMENT ON COLUMN features.post_features_store.text_len IS 'Длина текста поста в символах';
+COMMENT ON COLUMN features.post_features_store.log_text_len IS 'Логарифм длины текста ln(1 + text_len)';
+COMMENT ON COLUMN features.post_features_store.has_link IS 'Наличие ссылки в тексте или вложениях (0/1)';
+COMMENT ON COLUMN features.post_features_store.publish_hour IS 'Час публикации по Europe/Moscow (0..23)';
+COMMENT ON COLUMN features.post_features_store.publish_dow IS 'День недели по ISO (1=пн .. 7=вс)';
+COMMENT ON COLUMN features.post_features_store.is_weekend IS 'Признак календарных выходных сб/вс (0/1)';
+COMMENT ON COLUMN features.post_features_store.is_holiday IS 'Признак праздничного/выходного дня по features.calendar (0/1)';
+COMMENT ON COLUMN features.post_features_store.is_short_day IS 'Признак предпраздничного сокращённого дня по features.calendar (0/1)';
+COMMENT ON COLUMN features.post_features_store.size_bucket IS 'Размерная группа сообщества: S, M, L, XL';
+COMMENT ON COLUMN features.post_features_store.size_bucket_ord IS 'Порядковый размер сообщества (S=1, M=2, L=3, XL=4)';
+COMMENT ON COLUMN features.post_features_store.log_members IS 'Натуральный логарифм числа подписчиков сообщества';
+COMMENT ON COLUMN features.post_features_store.n_attachments IS 'Общее количество вложений в посте';
+COMMENT ON COLUMN features.post_features_store.n_words IS 'Количество слов в тексте поста';
+COMMENT ON COLUMN features.post_features_store.hours_since_prev_post IS 'Часов с предыдущей публикации сообщества';
+COMMENT ON COLUMN features.post_features_store.n_posts_prev_7d IS 'Количество постов сообщества за предыдущие 7 суток';
+COMMENT ON COLUMN features.post_features_store.feature_version IS 'Версия схемы признаков витрины';
+COMMENT ON COLUMN features.post_features_store.updated_at IS 'Время последнего обновления строки в хранилище';
+
+-- Идемпотентное заполнение/обновление истории признаков за период [from_ts, to_ts].
+CREATE OR REPLACE FUNCTION features.backfill_post_features(
+    from_ts timestamptz DEFAULT NULL,
+    to_ts   timestamptz DEFAULT NULL
+) RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE
+    n bigint;
+BEGIN
+    INSERT INTO features.post_features_store (
+        post_key, community_key, published_at, pool,
+        modality, text_len, log_text_len, has_link,
+        publish_hour, publish_dow, is_weekend, is_holiday, is_short_day,
+        size_bucket, size_bucket_ord, log_members,
+        n_attachments, n_words, hours_since_prev_post, n_posts_prev_7d,
+        feature_version, updated_at
+    )
+    SELECT pf.post_key, pf.community_key, pf.published_at, pf.pool,
+           pf.modality, pf.text_len, pf.log_text_len, pf.has_link,
+           pf.publish_hour, pf.publish_dow, pf.is_weekend,
+           COALESCE(cal.is_holiday, pf.is_weekend = 1)::int,
+           COALESCE(cal.is_short_day, false)::int,
+           pf.size_bucket, pf.size_bucket_ord, pf.log_members,
+           pf.n_attachments, pf.n_words, pf.hours_since_prev_post, pf.n_posts_prev_7d,
+           'v1', now()
+    FROM features.post_features pf
+    LEFT JOIN features.calendar cal
+      ON cal.date = (pf.published_at AT TIME ZONE 'Europe/Moscow')::date
+    WHERE (from_ts IS NULL OR pf.published_at >= from_ts)
+      AND (to_ts   IS NULL OR pf.published_at <= to_ts)
+    ON CONFLICT (post_key) DO UPDATE SET
+        community_key         = EXCLUDED.community_key,
+        published_at          = EXCLUDED.published_at,
+        pool                  = EXCLUDED.pool,
+        modality              = EXCLUDED.modality,
+        text_len              = EXCLUDED.text_len,
+        log_text_len          = EXCLUDED.log_text_len,
+        has_link              = EXCLUDED.has_link,
+        publish_hour          = EXCLUDED.publish_hour,
+        publish_dow           = EXCLUDED.publish_dow,
+        is_weekend            = EXCLUDED.is_weekend,
+        is_holiday            = EXCLUDED.is_holiday,
+        is_short_day          = EXCLUDED.is_short_day,
+        size_bucket           = EXCLUDED.size_bucket,
+        size_bucket_ord       = EXCLUDED.size_bucket_ord,
+        log_members           = EXCLUDED.log_members,
+        n_attachments         = EXCLUDED.n_attachments,
+        n_words               = EXCLUDED.n_words,
+        hours_since_prev_post = EXCLUDED.hours_since_prev_post,
+        n_posts_prev_7d       = EXCLUDED.n_posts_prev_7d,
+        feature_version       = EXCLUDED.feature_version,
+        updated_at            = now();
+    GET DIAGNOSTICS n = ROW_COUNT;
+    RETURN n;
+END $$;
