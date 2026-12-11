@@ -39,3 +39,31 @@ jobs:
           -r requirements/sokolov.txt -r api/requirements.txt ruff pytest pytest-cov httpx2
       - run: ruff check .
       - run: pytest --cov --cov-report=term-missing --cov-fail-under=60
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: lint-test
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/marklyvk/markly-ml-service
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f api/Dockerfile -t "$IMAGE:$GITHUB_SHA" .
+      - name: Check image startup
+        run: |
+          docker run -d --name markly-ml-ci -p 127.0.0.1:8001:8001 "$IMAGE:$GITHUB_SHA"
+          trap 'docker logs markly-ml-ci; docker rm -f markly-ml-ci' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:8001/health
+          curl --fail --silent --show-error http://127.0.0.1:8001/metrics > /dev/null
+      - name: Publish commit and latest tags
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
