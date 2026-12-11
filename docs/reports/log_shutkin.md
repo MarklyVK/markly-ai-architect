@@ -43,3 +43,8 @@
 ### Часть 1 — Offline Feature Store (PostgreSQL)
 - В `sql/feature_store.sql` добавлены таблица `features.calendar (date, is_holiday, is_short_day)`, витрина `features.post_features_store` (с типами и `COMMENT ON`) и идемпотентная функция `features.backfill_post_features(from_ts, to_ts)` (`ON CONFLICT DO UPDATE`).
 - В `src/etl_pipeline.py` добавлен аргумент `--stage {all,features}` для запуска `python -m src.etl_pipeline --stage features`.
+
+### Часть 2 — Online Feature Store (Redis)
+- Создан модуль `src/feature_store/materialize.py`: выгрузка `features.post_features_store` и `enriched.community_stats` в Redis (`HASH`, `feat:post:<post_key>`, `feat:community:<community_key>`, TTL 7 суток, ключ `meta` с `feature_version`), CLI `python -m src.feature_store.materialize --limit N`.
+- Создан клиент `src/feature_store/client.py`: `FeatureStoreClient`, `get_post_features`, `get_community_features`, `get_many` с фоллбэком в PostgreSQL и прогревом кэша при промахе.
+- В контейнере нет доступа к Docker/внешнему Redis, поэтому замер материализации будет выполнен на `fakeredis` (см. Часть 4).
