@@ -231,6 +231,25 @@ def test_producer_args_and_batch_produce() -> None:
     assert topics == [TOPIC_POST_METRICS, TOPIC_POST_METRICS_CLIPS, TOPIC_POST_METRICS]
 
 
+def test_producer_custom_topic_resolver() -> None:
+    events = [_sample_event(post_key="-100_p"), _sample_event(pool="clips", post_key="-100_c")]
+    fake = FakeProducer()
+
+    def resolver(ev: PostMetricEvent) -> str:
+        return "custom.clips" if ev.pool == "clips" else "custom.posts"
+
+    stats = asyncio.run(
+        produce_events(
+            events,
+            bootstrap_servers="localhost:29092",
+            producer_factory=lambda _bs: fake,
+            topic_resolver=resolver,
+        )
+    )
+    assert stats == {"sent": 2, "dlq": 0, "total": 2}
+    assert [t for t, _, _ in fake.sent] == ["custom.posts", "custom.clips"]
+
+
 def test_producer_retries_and_dlq() -> None:
     ev = _sample_event()
     flaky = FakeProducer(fail_times=2)
