@@ -12,7 +12,7 @@ Markly — система аналитики и управления конте�
 
 ## Где какой пункт задания
 
-Таблица показывает, где лежит (или будет лежать) результат. Сейчас в репозитории только заготовки.
+Таблица показывает, где лежат материалы и код по каждому пункту.
 
 ### Блоки 1–3: каждый участник по своей задаче
 
@@ -43,9 +43,47 @@ Markly — система аналитики и управления конте�
 Отчёты и презентации: [docs/reports/](docs/reports/), [docs/presentations/](docs/presentations/).
 Сверх задания: [services/](services/), [apps/web/](apps/web/).
 
-## Как запустить
+## Запуск всего проекта
 
-Пока заглушка: кода системы ещё нет. Настройка окружения и тесты — в [CONTRIBUTING.md](CONTRIBUTING.md).
+Заполните локальный `.env` по [списку переменных](.env.example). Для PostgreSQL
+задайте `POSTGRES_IMAGE=postgres:16-alpine`, `POSTGRES_PORT=5434`, имя базы,
+пользователя и пароль. Для стенда мониторинга проверены
+`PROMETHEUS_IMAGE=prom/prometheus:v3.5.0` и `GRAFANA_IMAGE=grafana/grafana:12.3.0`.
+Укажите `ML_SERVICE_PORT=8001`, `PROMETHEUS_PORT=9090`, `GRAFANA_PORT=3000`
+и локальные логин и пароль `GRAFANA_ADMIN_USER` и `GRAFANA_ADMIN_PASSWORD`.
+Redis 7 доступен сервисам по адресу `redis://redis:6379/0` внутри сети Compose.
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml up -d --build
+docker compose --env-file .env -f deployment/docker-compose.yml ps
+```
+
+- OpenAPI с интерактивными запросами. [FastAPI /docs](http://127.0.0.1:8001/docs)
+- Источник метрик и состояние цели `ml-service`. [Prometheus Targets](http://127.0.0.1:9090/targets)
+- RPS, p95, ошибки HTTP и распределения скоров трёх моделей. [Grafana — ml-service](http://127.0.0.1:3000/d/ml-service/ml-service)
+
+## ml-service
+
+Три модели загружаются один раз при старте. Поля запросов и ответов определены
+в [контракте v1](docs/contracts.md). Правила расчёта признаков и значения по
+умолчанию описаны в [документации API](api/README.md).
+
+```bash
+base=http://127.0.0.1:8001
+curl -fsS "$base/health"
+curl -fsS "$base/metrics"
+curl -fsS "$base/v1/models"
+
+curl -fsS "$base/v1/target-audience/predict" \
+  -H 'Content-Type: application/json' \
+  -d '{"items":[{"id":"demo-group","text":"Афиша вымышленного сообщества о театре"}]}'
+
+curl -fsS "$base/v1/posts/score" \
+  -H 'Content-Type: application/json' \
+  -d '{"items":[{"id":"demo-post","text":"Приходите на открытие выставки!","modality":"image","has_link":false,"published_at":"2026-12-11T12:00:00+03:00","community_size":1200}]}'
+```
+
+Настройка окружения разработчика и тесты описаны в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Документы
 

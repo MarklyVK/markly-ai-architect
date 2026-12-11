@@ -1,0 +1,13 @@
+**
+!api/
+!api/*.py
+!api/logging.json
+!api/requirements.txt
+!src/
+!src/**/
+!src/**/*.py
+!models/
+!models/*/
+!models/*/v1/
+!models/*/v1/metadata.json
+!models/*/v1/model.joblib

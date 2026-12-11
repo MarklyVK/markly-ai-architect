@@ -7,7 +7,7 @@ FastAPI загружает три артефакта при старте и пр
 
 ```bash
 python -m pip install -r api/requirements.txt
-uvicorn api.main:app --port 8001 --no-access-log
+uvicorn api.main:app --port 8001 --no-access-log --log-config api/logging.json
 ```
 
 ## Построение признаков

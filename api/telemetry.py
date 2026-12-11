@@ -1,6 +1,7 @@
 """Process-local Prometheus metrics and privacy-preserving JSON logs."""
 
 import json
+import logging
 import sys
 from time import perf_counter
 
@@ -11,6 +12,14 @@ from starlette.responses import Response
 
 def log(event: str, **fields: object) -> None:
     print(json.dumps({"event": event, **fields}), file=sys.stdout, flush=True)
+
+
+class ServerLogFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        fields = {"level": record.levelname, "message": record.getMessage()}
+        if record.exc_info and record.exc_info[0]:
+            fields["error"] = record.exc_info[0].__name__
+        return json.dumps({"event": "server", **fields})
 
 
 class Telemetry:
