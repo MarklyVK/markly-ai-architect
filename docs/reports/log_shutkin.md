@@ -48,3 +48,8 @@
 - Создан модуль `src/feature_store/materialize.py`: выгрузка `features.post_features_store` и `enriched.community_stats` в Redis (`HASH`, `feat:post:<post_key>`, `feat:community:<community_key>`, TTL 7 суток, ключ `meta` с `feature_version`), CLI `python -m src.feature_store.materialize --limit N`.
 - Создан клиент `src/feature_store/client.py`: `FeatureStoreClient`, `get_post_features`, `get_community_features`, `get_many` с фоллбэком в PostgreSQL и прогревом кэша при промахе.
 - В контейнере нет доступа к Docker/внешнему Redis, поэтому замер материализации будет выполнен на `fakeredis` (см. Часть 4).
+
+### Часть 3 — WebScraping производственного календаря РФ
+- Создан модуль `src/feature_store/scrape_calendar.py`: проверка `robots.txt`, rate-limit `<= 1 req/s`, `User-Agent` проекта, кэширование HTML на диск (`data/processed/calendar_cache/`), парсинг таблиц `table.cal` с BeautifulSoup, загрузка в `features.calendar` (`upsert_calendar`) и расчёт `is_holiday` (`compute_is_holiday`).
+- **Источник:** `https://www.consultant.ru/law/ref/calendar/proizvodstvennye/{year}/`, **дата подготовки:** 2026-12-11.
+- **Заметка:** в изолированном контейнере нет доступа к внешней сети и PostgreSQL, поэтому полная выгрузка по сети и анализ доли вовлечённых постов в праздники выполняются на сервере с рабочей БД; парсер проверен на эталонном HTML-фрагменте.
