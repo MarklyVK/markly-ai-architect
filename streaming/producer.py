@@ -127,9 +127,10 @@ async def send_event_with_retry(
     *,
     max_retries: int = 3,
     base_delay: float = 0.5,
+    topic_resolver: Callable[[PostMetricEvent], str] = route_topic,
 ) -> bool:
     """Отправить событие с экспоненциальной паузой; при исчерпании попыток — в DLQ."""
-    topic = route_topic(event)
+    topic = topic_resolver(event)
     key = partition_key(event)
     payload_bytes = event.model_dump_json().encode("utf-8")
 
@@ -188,6 +189,7 @@ async def produce_events(
     max_retries: int = 3,
     base_delay: float = 0.5,
     producer_factory: Callable[[str], Any] | None = None,
+    topic_resolver: Callable[[PostMetricEvent], str] = route_topic,
 ) -> dict[str, int]:
     """Пакетная асинхронная отправка событий в Kafka."""
     factory = producer_factory or _build_producer
@@ -205,6 +207,7 @@ async def produce_events(
                     event,
                     max_retries=max_retries,
                     base_delay=base_delay,
+                    topic_resolver=topic_resolver,
                 )
                 if ok:
                     sent += 1
