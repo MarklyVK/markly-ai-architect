@@ -26,13 +26,16 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
       TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/markly_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt -r requirements/isaeva.txt -r requirements/sokolov.txt ruff pytest pytest-cov
+      - run: >-
+          pip install -r requirements.txt -r requirements/isaeva.txt
+          -r requirements/sokolov.txt -r api/requirements.txt ruff pytest pytest-cov httpx2
       - run: ruff check .
-      # порог покрытия пока не задан
-      - run: pytest --cov=src --cov=api --cov=streaming --cov-report=term-missing
+      - run: pytest --cov --cov-report=term-missing --cov-fail-under=60
