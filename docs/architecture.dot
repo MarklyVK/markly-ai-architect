@@ -3,7 +3,7 @@
 //         dot -Tsvg docs/architecture.dot -o docs/architecture.svg
 digraph markly {
   graph [rankdir=TB, fontname="DejaVu Sans", fontsize=22, nodesep=0.5, ranksep=0.9, newrank=true,
-         labelloc=t, label="Markly — архитектура системы (v3, 10.12.2026)\nсерый пунктир — после 15.12\n ",
+         labelloc=t, label="Markly — архитектура системы (v3.1, 10.12.2026)\nсерый пунктир — после 15.12\n ",
          bgcolor=white, pad=0.3];
   node  [shape=box, style="rounded,filled", fillcolor=white, color="#37474f", fontname="DejaVu Sans", fontsize=15, margin="0.14,0.08"];
   edge  [fontname="DejaVu Sans", fontsize=12.5, color="#546e7a", fontcolor="#263238", arrowsize=0.7];
@@ -69,6 +69,14 @@ s3       [label="S3: медиа и бэкапы", shape=cylinder, style="filled,
     publ   [label="publisher и мини-приложения\nVK / MAX / TG", style="rounded,dashed", color="#9e9e9e", fontcolor="#616161"];
   }
 
+
+  subgraph cluster_deploy {
+    label="Развёртывание"; style="rounded,filled"; fillcolor="#f1f8e9"; color="#558b2f";
+    gha     [label="GitHub Actions\nCI: тесты, покрытие, образ ml-service\nCD: self-hosted runner (только markly-platform)"];
+    ansible [label="Ansible: плейбук + Vault (секреты)\nновый сервер одной командой"];
+    server  [label="Сервер: ВМ cloud.ru → Timeweb\nDocker Compose, nginx + TLS, markly.ru,\nбэкапы БД", shape=box3d];
+  }
+
   subgraph cluster_sysmon {
     label="Мониторинг системы"; style="rounded,filled"; fillcolor="#fbe9e7"; color="#d84315";
     prom    [label="Prometheus"];
@@ -128,4 +136,9 @@ s3       [label="S3: медиа и бэкапы", shape=cylinder, style="filled,
   ml      -> prom    [label=" /metrics"];
   gen     -> prom    [label=" /metrics"];
   prom    -> grafana [label=" временные ряды"];
+
+  // развёртывание
+  ansible -> server [label=" раскатка: Docker, пользователь,\n nginx/TLS, раннер, compose, бэкапы"];
+  gha     -> server [label=" образы, деплой\n (бэкап → миграции → проверка)"];
+  server  -> web    [style=dotted, color="#558b2f", constraint=false, label=" запускает сервисы"];
 }
