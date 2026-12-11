@@ -93,3 +93,4 @@ ORDER BY pfs.is_holiday;
 ## 2026-12-11 — К2 (блок 4.2): потоковая обработка метрик постов через Kafka
 
 - К2 часть 1 готова: добавлены `deployment/docker-compose.streaming.yml` (Kafka 3.9.0 KRaft без ZooKeeper, `kafka-init` с топиками `post-metrics`, `post-metrics.clips`, `post-metrics.dlq`) и идемпотентная SQL-миграция `sql/streaming.sql` (`raw.post_metrics_stream` с индексами).
+- К2 часть 2 готова: реализованы `streaming/schemas.py` (`PostMetricEvent`, `route_topic`, `partition_key`, `DLQRecord`) и `streaming/producer.py` (асинхронная отправка через `AIOKafkaProducer` с `acks=all`, `enable_idempotence=True`, экспоненциальным ретраем и DLQ, загрузка из БД и `samples`).
