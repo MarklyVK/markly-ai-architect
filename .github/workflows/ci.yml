@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt -r requirements/isaeva.txt -r requirements/sokolov.txt ruff pytest pytest-cov
+      - run: pip install -r requirements.txt -r requirements/isaeva.txt -r requirements/sokolov.txt -r requirements/shutkin.txt ruff pytest pytest-cov
       - run: ruff check .
       # порог покрытия пока не задан
       - run: pytest --cov=src --cov=api --cov=streaming --cov-report=term-missing
