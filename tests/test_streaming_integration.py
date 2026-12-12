@@ -197,6 +197,9 @@ def test_kafka_to_pg_exactly_n_rows_and_idempotency() -> None:
             def __exit__(self, *args: object) -> None:
                 self._inner.__exit__(*args)
 
+            def execute(self, sql: str, *args: Any, **kwargs: Any) -> Any:
+                return self._inner.execute(sql, *args, **kwargs)
+
             def executemany(self, sql: str, rows: Sequence[tuple[Any, ...]]) -> None:
                 nonlocal processed
                 self._inner.executemany(sql, rows)
@@ -246,10 +249,29 @@ def test_consumer_restart_after_uncommitted_crash() -> None:
         # 3. Симуляция сбоя записи до commit offset -> после перезапуска данные дописаны
         stop_early = asyncio.Event()
 
+        class _NoopCursor:
+            def __enter__(self) -> Self:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def execute(self, sql: str, *args: Any, **kwargs: Any) -> None:
+                pass
+
         class FailingConn:
+            def __init__(self) -> None:
+                self._cursor_calls = 0
+
             def cursor(self) -> Any:
+                self._cursor_calls += 1
+                if self._cursor_calls == 1:
+                    return _NoopCursor()
                 stop_early.set()
                 raise RuntimeError("simulated db outage")
+
+            def commit(self) -> None:
+                pass
 
             def rollback(self) -> None:
                 pass
