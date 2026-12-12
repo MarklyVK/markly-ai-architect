@@ -33,3 +33,59 @@
 - Эмбеддинги текстов и VLM-признаки не использовались (файлы находятся у Андрея), из-за чего потолок качества по табличным метапризнакам ограничен: цель `Precision@20% >= 60,0 %` не достигнута на основном отложенном тесте (`58,40 %`), хотя достигнута на временном разбиении (`61,37 %`) и полном пуле (`60,01 %`).
 - Отдельная модель для пула `clip` (`18 559` постов) и блоки 4–6 не выполнялись в рамках текущего шага.
 - В CI (`.github/workflows/ci.yml`) устанавливается только `requirements.txt` без `requirements/shutkin.txt`, поэтому тест загрузки реального `model.joblib` (`lightgbm`) использует `pytest.importorskip("lightgbm")` в окружении без `lightgbm`, тогда как тесты схемы, сплитов, валидации SHA-256 и предсказания на mock-артефакте проходят всегда.
+
+## 2026-12-11 — Г1: Feature Store + Redis (пункт 4.1)
+
+### Часть 0 — CI
+- В `.github/workflows/ci.yml` добавлена установка `-r requirements/shutkin.txt`.
+- В `requirements/shutkin.txt` добавлены `beautifulsoup4==4.15.0`, `fakeredis==2.41.0`, `redis==8.2.0`, `requests==2.34.2`.
+
+### Часть 1 — Offline Feature Store (PostgreSQL)
+- В `sql/feature_store.sql` добавлены таблица `features.calendar (date, is_holiday, is_short_day)`, витрина `features.post_features_store` (с типами и `COMMENT ON`) и идемпотентная функция `features.backfill_post_features(from_ts, to_ts)` (`ON CONFLICT DO UPDATE`).
+- В `src/etl_pipeline.py` добавлен аргумент `--stage {all,features}` для запуска `python -m src.etl_pipeline --stage features`.
+
+### Часть 2 — Online Feature Store (Redis)
+- Создан модуль `src/feature_store/materialize.py`: выгрузка `features.post_features_store` и `enriched.community_stats` в Redis (`HASH`, `feat:post:<post_key>`, `feat:community:<community_key>`, TTL 7 суток, ключ `meta` с `feature_version`), CLI `python -m src.feature_store.materialize --limit N`.
+- Создан клиент `src/feature_store/client.py`: `FeatureStoreClient`, `get_post_features`, `get_community_features`, `get_many` с фоллбэком в PostgreSQL и прогревом кэша при промахе.
+- В контейнере нет доступа к Docker/внешнему Redis, поэтому замер материализации будет выполнен на `fakeredis` (см. Часть 4).
+
+### Часть 3 — WebScraping производственного календаря РФ
+- Создан модуль `src/feature_store/scrape_calendar.py`: проверка `robots.txt`, rate-limit `<= 1 req/s`, `User-Agent` проекта, кэширование HTML на диск (`data/processed/calendar_cache/`), парсинг таблиц `table.cal` с BeautifulSoup, загрузка в `features.calendar` (`upsert_calendar`) и расчёт `is_holiday` (`compute_is_holiday`).
+- **Источник:** `https://www.consultant.ru/law/ref/calendar/proizvodstvennye/{year}/`, **дата подготовки:** 2026-12-11.
+- **Заметка:** в изолированном контейнере нет доступа к внешней сети и PostgreSQL, поэтому полная выгрузка по сети и анализ доли вовлечённых постов в праздники выполняются на сервере с рабочей БД; парсер проверен на эталонном HTML-фрагменте.
+
+### Часть 4 — Тесты, документация и замер
+- Созданы тесты в `tests/feature_store/`: `test_materialize_and_client.py` (`fakeredis`, hit/miss/fallback), `test_scrape_calendar.py` (HTML-фрагмент без сети, `robots.txt` и кэш), `test_sql_backfill.py` (схема SQL и интеграционный `backfill_post_features` при наличии `TEST_DATABASE_URL`).
+- Создана документация `src/feature_store/README.md` и добавлен раздел в корневой `README.md`.
+- Замер материализации на `fakeredis`: `1051` ключ (`1000` постов + `50` сообществ + `meta`), `0.176` с (`feature_version='v1'`).
+- `ruff check src tests`: `All checks passed!`; `pytest -q`: `67 passed, 12 skipped in 6.50s` (интеграционные тесты БД пропускаются без `TEST_DATABASE_URL`).
+
+## 2026-12-12 — PR #7 (shutkin/feature-store): закрытие замечаний ревью (Б1, В1–В5)
+
+**Сделано (12.12.2026):**
+- **Б1 (реальный Redis через `deployment/docker-compose.feature-store.yml`):** поднят сервис `redis:7` на `127.0.0.1:6379` с healthcheck `redis-cli ping` -> статус `healthy`.
+- **В1–В4:**
+  - В `FeatureStoreClient` реализованы фолбэк в PostgreSQL при `ConnectionError`/`TimeoutError` и короткий `socket_connect_timeout`.
+  - Календарь РФ (`src/feature_store/scrape_calendar.py`) расширен на многолетний запуск `--year 2025 2026`.
+  - В `src/feature_store/README.md` задокументирован риск утечки `median_rho_l` в `feat:community:*`.
+  - Интеграционный тест `tests/feature_store/test_sql_backfill.py` выполнен на `postgres:16-alpine` (`2 passed`: проверка `is_holiday=1` для `2026-11-04`, идемпотентность и фильтр периода).
+- **В5 (праздники vs обычные дни):** в локальном сэмпле `data/samples/features_labels_sample.csv` отсутствуют поля `published_at` и `is_holiday`, поэтому расчёт выполняется на рабочей БД с заполненными `features.labels_engagement` (`V >= 100`, `min_views = 100`) и `features.post_features_store`.
+
+**Цифры (замер на настоящем Redis, формат `materialize.py` / `FeatureStoreClient`):**
+- Запись батча (`pipeline(transaction=False)` + `update_meta`, TTL 7 суток): `1051` ключ (`1000` `feat:post:*` + `50` `feat:community:*` + `1` `meta`) за `0.0748 с` (`14 045.8 keys/s`).
+- Одиночное чтение (`get_post_features`, `1000` ключей): `0.2144 с` (`4 663.2 keys/s`, `p50 = 0.205 мс`, `p95 = 0.248 мс`).
+- Батчевое чтение (`get_many` по 100 ключей, 10 батчей = `1000` ключей): `0.0975 с` (`10 256.5 keys/s`, `p50 = 9.559 мс`, `p95 = 9.987 мс` на батч).
+
+**Воспроизводимый SQL-запрос для В5 (`AVG(y_eng_v100)` по `is_holiday`):**
+```sql
+SELECT
+    pfs.is_holiday,
+    COUNT(*) AS n_posts,
+    AVG(le.y_eng::double precision) AS avg_y_eng_v100
+FROM features.post_features_store pfs
+JOIN features.labels_engagement le
+  ON le.post_key = pfs.post_key
+ AND le.min_views = 100
+GROUP BY pfs.is_holiday
+ORDER BY pfs.is_holiday;
+```

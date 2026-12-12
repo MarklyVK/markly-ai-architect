@@ -129,17 +129,30 @@ def read_df(conn: psycopg.Connection, query: str, params: Sequence | None = None
         return pd.DataFrame(cur.fetchall(), columns=cols)
 
 
-def run(conn: psycopg.Connection, with_history: bool = True) -> dict[str, int]:
-    """Полный прогон ETL. Возвращает число строк по шагам."""
+def run(
+    conn: psycopg.Connection,
+    with_history: bool = True,
+    stage: str = "all",
+) -> dict[str, int]:
+    """Прогон ETL (stage='all' или 'features'). Возвращает число строк по шагам."""
     counts: dict[str, int] = {}
-    steps: list[tuple[str, object]] = [
-        ("objects", lambda: create_objects(conn) or 0),
-        ("cleaned.post_content", lambda: build_post_content(conn)),
-        ("cleaned.posts", lambda: call(conn, "cleaned.fn_build_posts")),
-        ("cleaned.cleaning_report", lambda: call(conn, "cleaned.fn_build_report")),
-        ("features.post_features", lambda: call(conn, "features.fn_build_post_features")),
-        ("features.label_input", lambda: call(conn, "features.fn_build_label_input")),
-    ]
+    if stage == "features":
+        steps: list[tuple[str, object]] = [
+            ("objects", lambda: create_objects(conn) or 0),
+            ("features.post_features", lambda: call(conn, "features.fn_build_post_features")),
+            ("features.post_features_store", lambda: call(conn, "features.backfill_post_features", None, None)),
+            ("features.label_input", lambda: call(conn, "features.fn_build_label_input")),
+        ]
+    else:
+        steps = [
+            ("objects", lambda: create_objects(conn) or 0),
+            ("cleaned.post_content", lambda: build_post_content(conn)),
+            ("cleaned.posts", lambda: call(conn, "cleaned.fn_build_posts")),
+            ("cleaned.cleaning_report", lambda: call(conn, "cleaned.fn_build_report")),
+            ("features.post_features", lambda: call(conn, "features.fn_build_post_features")),
+            ("features.post_features_store", lambda: call(conn, "features.backfill_post_features", None, None)),
+            ("features.label_input", lambda: call(conn, "features.fn_build_label_input")),
+        ]
     for thr in TOTE_THRESHOLDS:
         steps.append(
             (f"features.labels_tote[L>={thr}]",
@@ -150,9 +163,10 @@ def run(conn: psycopg.Connection, with_history: bool = True) -> dict[str, int]:
             (f"features.labels_engagement[V>={thr}]",
              lambda thr=thr: call(conn, "features.fn_fill_labels_engagement", thr, MIN_POSTS))
         )
-    steps.append(("enriched.community_stats", lambda: call(conn, "enriched.fn_build_community_stats")))
-    if with_history:
-        steps.append(("enriched.post_community_history", lambda: build_history(conn)))
+    if stage == "all":
+        steps.append(("enriched.community_stats", lambda: call(conn, "enriched.fn_build_community_stats")))
+        if with_history:
+            steps.append(("enriched.post_community_history", lambda: build_history(conn)))
 
     for name, fn in steps:
         t0 = time.perf_counter()
@@ -164,10 +178,16 @@ def run(conn: psycopg.Connection, with_history: bool = True) -> dict[str, int]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ETL raw -> cleaned -> features -> enriched")
     parser.add_argument("--no-history", action="store_true", help="не считать enriched-историю")
+    parser.add_argument(
+        "--stage",
+        choices=("all", "features"),
+        default="all",
+        help="какую стадию выполнять: all (полный ETL) или features (витрина признаков и метки)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     with connect() as conn:
-        run(conn, with_history=not args.no_history)
+        run(conn, with_history=not args.no_history, stage=args.stage)
     return 0
 
 
