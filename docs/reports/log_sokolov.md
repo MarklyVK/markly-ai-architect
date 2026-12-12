@@ -78,3 +78,14 @@ MLP 0,566 ± 0,023. Г3: ΔROC AUC на отложенной покрытой ч
 71 тест проходит.
 **Не получилось / открыто:** не достигнуты цели ROC AUC ≥ 0,56, F1 ≥ 0,50, Brier ≤ 0,247 (отрыв
 мал); прирост над логрегрессией не значим; при L ≥ 5 ДИ включает 0,5; эмбеддинги в модель не вошли.
+
+## 2026-12-12 — итоговый отчёт (Claude Code)
+
+**Готово.** `docs/reports/sokolov_report.md` и `docs/reports/sokolov_report.pdf` (14 страниц A4, разделы 1–7
+по требованиям курса, 6 рисунков, 10 таблиц). Сборка: pandoc 3.9 → HTML → WeasyPrint 70.0
+(шрифт Liberation Serif; схема архитектуры — на отдельной альбомной странице).
+**Источники чисел:** requirements/sokolov.md, hypotheses_ab/sokolov.md, sokolov_step2_report.md,
+data_layer_control.md, architecture.md (v3.1), metadata.json модели. Сверено с презентацией
+`Markly_защита_15-12_v2.pptx` (слайды 1–4, 12–18, 31): расхождений в числах нет.
+**Не получилось / открыто:** CSS и скрипт сборки в репозиторий не добавлены (лежали во временной
+папке); в `docs/reports/README.md` указано имя `report_sokolov.pdf`, а по заданию — `sokolov_report.pdf`.
