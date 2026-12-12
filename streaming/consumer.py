@@ -10,6 +10,7 @@ import os
 import signal
 import socket
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -256,6 +257,21 @@ def _build_dlq_producer(bootstrap_servers: str) -> Any:
     return AIOKafkaProducer(bootstrap_servers=bootstrap_servers, acks="all")
 
 
+def _reconnect_db(conn: Any, conn_factory: Callable[[], Any]) -> Any:
+    """Безопасно закрыть старое соединение с БД, открыть новое и применить схему."""
+    if conn is not None:
+        with suppress(Exception):
+            conn.close()
+    new_conn = conn_factory()
+    try:
+        ensure_streaming_schema(new_conn)
+    except Exception:
+        with suppress(Exception):
+            new_conn.close()
+        raise
+    return new_conn
+
+
 async def run_consumer(
     *,
     bootstrap_servers: str,
@@ -282,13 +298,22 @@ async def run_consumer(
     stop = stop_event or asyncio.Event()
 
     totals = {"batches": 0, "valid": 0, "written": 0, "dlq": 0, "errors": 0}
-    conn = conn_factory()
+    conn: Any = conn_factory()
+    ensure_streaming_schema(conn)
     await consumer.start()
     await dlq_producer.start()
     try:
         while not stop.is_set():
             if max_batches is not None and totals["batches"] >= max_batches:
                 break
+            if conn is None or getattr(conn, "closed", False) or getattr(conn, "broken", False):
+                try:
+                    conn = _reconnect_db(conn, conn_factory)
+                except Exception as reconn_exc:  # noqa: BLE001
+                    logger.error("PostgreSQL недоступен, повтор через %.1f с: %s", retry_delay, reconn_exc)
+                    conn = None
+                    await asyncio.sleep(retry_delay)
+                    continue
             batch = await consumer.getmany(timeout_ms=timeout_ms, max_records=max_records)
             if not batch:
                 continue
@@ -301,11 +326,26 @@ async def run_consumer(
             except Exception as exc:  # noqa: BLE001
                 totals["errors"] += 1
                 logger.error("Ошибка обработки пачки (offset не зафиксирован): %s", exc)
+                for tp, records in batch.items():
+                    if records:
+                        consumer.seek(tp, records[0].offset)
+                if (
+                    isinstance(exc, OPERATIONAL_ERRORS)
+                    or getattr(conn, "closed", False)
+                    or getattr(conn, "broken", False)
+                ):
+                    try:
+                        conn = _reconnect_db(conn, conn_factory)
+                    except Exception as reconn_exc:  # noqa: BLE001
+                        logger.error("Не удалось переподключиться к PostgreSQL: %s", reconn_exc)
+                        conn = None
                 await asyncio.sleep(retry_delay)
     finally:
         await consumer.stop()
         await dlq_producer.stop()
-        conn.close()
+        if conn is not None:
+            with suppress(Exception):
+                conn.close()
     return totals
 
 
