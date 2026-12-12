@@ -106,3 +106,24 @@ ORDER BY pfs.is_holiday;
 - **В2**: Идемпотентное применение `sql/streaming.sql` при старте consumer через функцию `ensure_streaming_schema`.
 - **В3**: В `streaming/producer.py` заменен последовательный `await send_and_wait` на асинхронную батч-отправку: `await producer.send()` для пачки → `asyncio.gather(*futures, return_exceptions=True)` → ретрай с паузой только неудавших → DLQ после исчерпания попыток.
 - **В4**: `FakeConsumer` в `tests/test_streaming.py` исправлен: без `seek` следующий `getmany()` возвращает новую пачку. Добавлены unit-тесты: «сбой БД → seek на первый offset пачки», «DataError → в DLQ, остальные валидные записи в БД», «сбой записи, затем успех → все N строк в БД».
+
+## 2026-12-12 — PR #9 (shutkin/streaming): повторная доработка и верификация на стенде
+
+**Сделано:**
+- Выполнен `rebase` ветки `shutkin/streaming` на `origin/main` с сохранением записей журнала и зависимостей CI.
+- `c83abfe`: в `streaming/consumer.py` добавлены `seek` при сбое записи, переподключение к PostgreSQL при `OperationalError` и `ensure_streaming_schema` при старте.
+- `38db3e0`: переработан `FakeConsumer` в `tests/test_streaming.py`, добавлены unit-тесты сценариев сбоев, настроен маркер `integration` в `pyproject.toml`.
+- `47742ec`: в `.github/workflows/ci.yml` добавлен сервис `kafka` (`apache/kafka:3.9.0`) и интеграционные тесты `tests/test_streaming_integration.py`.
+
+**Тесты и проверки:**
+- `ruff check .` — `All checks passed!`
+- `pytest tests/test_streaming.py -v` — `15 passed`
+- `RUN_INTEGRATION_TESTS=1 pytest tests/test_streaming_integration.py -v` — `2 passed` (`0 skipped`)
+
+**Живые сценарии на стенде (Kafka 3.9.0 KRaft + PostgreSQL 16, контейнеры `kafka`, `postgres`, `consumer`):**
+1. **N → N:** 500 уникальных событий отправлены за `0.225s`, `lag=0` за `0.259s`; в БД `COUNT(*) = 500`, `COUNT(DISTINCT event_id) = 500`.
+2. **Повтор без дублей:** повторная отправка тех же 500 событий за `0.020s`, `lag=0` за `0.214s`; в БД `COUNT(*) = 500`, дублей `0`.
+3. **Масштабирование (`--scale consumer=3`):** 12 партиций (`post-metrics` 6 + `post-metrics.clips` 6) распределились равномерно по 4 на каждый инстанс (`[2, 5]`, `[0, 3]`, `[1, 4]` в обоих топиках); 600 событий отправлены за `0.028s`, `lag=0` за `0.214s`; в БД `COUNT(*) = 600`, `COUNT(DISTINCT event_id) = 600`.
+4. **Сбой записи (переименование `raw.post_metrics_stream` → `pms_hidden`):** отправлено 500 событий, пауза 8 с (в логах повторы каждые 2 с и `seek` без коммита offset); таблица возвращена, отправлено ещё 500 событий; без рестарта `consumer` `lag=0` за `0.926s`; в БД `COUNT(*) = 1000`, `COUNT(DISTINCT event_id) = 1000` (потерь `0`).
+5. **Падение PostgreSQL (`docker stop` на 20 с):** отправлено 1000 событий, пауза 20 с (в логах `connection is lost` и цикл переподключения каждые 2.0 с); после `docker start` без рестарта `consumer` `lag=0` за `0.213s`; в БД `COUNT(*) = 1000`, `COUNT(DISTINCT event_id) = 1000` (потерь `0`).
+6. **Ядовитые сообщения → DLQ:** отправлена пачка 10 валидных + 1 невалидный JSON (`{not-valid-json`) + 1 с переполнением `BIGINT` (`views=99999999999999999999999999`); `lag=0` за `0.213s`; в БД `COUNT(*) = 10`, в топике `post-metrics.dlq` — `2` сообщения (`invalid json` и `db error: bigint out of range`).

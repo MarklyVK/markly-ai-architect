@@ -34,13 +34,28 @@ python -m streaming.consumer --max-records 200 --timeout-ms 1000
 | **Падение consumer** | При аварийном завершении offset неcommit → при перезапуске consumer дозаписывает с начала незакоммиченной пачки (seek) |
 | **DLQ** | Ядовитые сообщения (bad JSON, validation error) уходят в `post-metrics.dlq`, валидные продолжают писаться в БД |
 
+## Результаты проверки на стенде (12.12.2026, Kafka 3.9.0 KRaft + PostgreSQL 16)
+
+### Автоматические проверки
+- `ruff check .` — `All checks passed!`
+- `pytest tests/test_streaming.py -v` — `15 passed` (unit-тесты, включая `seek`, `DataError` → `SAVEPOINT` → DLQ, `OperationalError` → reconnect, `ensure_streaming_schema`)
+- `RUN_INTEGRATION_TESTS=1 pytest tests/test_streaming_integration.py -v` — `2 passed` (`0 skipped`)
+
+### Живые сценарии стенда (контейнеры `kafka`, `postgres`, `consumer`)
+1. **N → N:** 500 уникальных событий отправлены за `0.225s`, `lag=0` за `0.259s`; в БД `COUNT(*) = 500`, `COUNT(DISTINCT event_id) = 500`.
+2. **Повтор без дублей:** повторная отправка тех же 500 событий за `0.020s`, `lag=0` за `0.214s`; в БД `COUNT(*) = 500`, дублей `0`.
+3. **Масштабирование (`--scale consumer=3`):** 12 партиций (`post-metrics` 6 + `post-metrics.clips` 6) распределились равномерно по 4 на каждый инстанс (`[2, 5]`, `[0, 3]`, `[1, 4]` в обоих топиках); 600 событий отправлены за `0.028s`, `lag=0` за `0.214s`; в БД `COUNT(*) = 600`, `COUNT(DISTINCT event_id) = 600`.
+4. **Сбой записи (переименование таблицы `raw.post_metrics_stream` → `pms_hidden`):** отправлено 500 событий, выдержано 8 с (в логах повторы каждые 2 с и `seek` без коммита offset); таблица возвращена, отправлено ещё 500 событий; без рестарта `consumer` `lag=0` за `0.926s`; в БД `COUNT(*) = 1000`, `COUNT(DISTINCT event_id) = 1000` (потерь `0`).
+5. **Падение PostgreSQL (`docker stop` на 20 с):** отправлено 1000 событий, пауза 20 с (в логах `connection is lost` и цикл переподключения каждые 2.0 с); после `docker start` без рестарта `consumer` `lag=0` за `0.213s`; в БД `COUNT(*) = 1000`, `COUNT(DISTINCT event_id) = 1000` (потерь `0`).
+6. **Ядовитые сообщения → DLQ:** отправлена пачка 10 валидных + 1 невалидный JSON (`{not-valid-json`) + 1 с переполнением `BIGINT` (`views=99999999999999999999999999`); `lag=0` за `0.213s`; в БД `COUNT(*) = 10`, в топике `post-metrics.dlq` — `2` сообщения (`invalid json` и `db error: bigint out of range`).
+
 ## Таблица «критерий 4.2 -> файл»
 
 | Критерий | Файл/коммит |
 |---|---|
-| seek/commit per-batch | `streaming/consumer.py` — `process_batch` с `consumer.seek` и `await consumer.commit(offsets)` |
-| SAVEPOINT + DLQ + BIGINT | `sql/streaming.sql` — `BIGINT` колонки + `SAVEPOINT` rollback для `DataError` |
-| CI integration | `.github/workflows/ci.yml` — `-r streaming/requirements.txt` |
+| seek/commit per-batch + reconnect | `streaming/consumer.py` — `process_batch` с `consumer.seek`, `await consumer.commit(offsets)` и переподключением при `OperationalError` |
+| SAVEPOINT + DLQ + BIGINT + миграция при старте | `sql/streaming.sql`, `streaming/consumer.py` — `BIGINT` колонки, `SAVEPOINT` rollback для `DataError`, `ensure_streaming_schema` |
+| CI integration | `.github/workflows/ci.yml` — `-r streaming/requirements.txt`, сервис `kafka` (`apache/kafka:3.9.0`), интеграционные тесты |
 | async batch producer | `streaming/producer.py` — `send_batch_with_retry` с `asyncio.gather` |
-| В1–В4 (rollback/autostart/batch/producer/tests) | `streaming/consumer.py`, `streaming/producer.py`, `tests/test_streaming.py` |
+| В1–В4 (rollback/autostart/batch/producer/tests) | `streaming/consumer.py`, `streaming/producer.py`, `tests/test_streaming.py`, `tests/test_streaming_integration.py` |
 
