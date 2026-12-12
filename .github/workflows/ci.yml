@@ -26,13 +26,46 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
       TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/markly_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt -r requirements/isaeva.txt -r requirements/sokolov.txt -r requirements/shutkin.txt ruff pytest pytest-cov
+      - run: >-
+          pip install -r requirements.txt -r requirements/isaeva.txt
+          -r requirements/sokolov.txt -r requirements/shutkin.txt
+          -r api/requirements.txt ruff pytest pytest-cov httpx2
       - run: ruff check .
-      # порог покрытия пока не задан
-      - run: pytest --cov=src --cov=api --cov=streaming --cov-report=term-missing
+      - run: pytest --cov --cov-report=term-missing --cov-fail-under=60
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: lint-test
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/marklyvk/markly-ml-service
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f api/Dockerfile -t "$IMAGE:$GITHUB_SHA" .
+      - name: Check image startup
+        run: |
+          docker run -d --name markly-ml-ci -p 127.0.0.1:8001:8001 "$IMAGE:$GITHUB_SHA"
+          trap 'docker logs markly-ml-ci; docker rm -f markly-ml-ci' EXIT
+          curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+            --retry 20 --retry-delay 1 --retry-all-errors \
+            http://127.0.0.1:8001/health
+          curl --fail --silent --show-error http://127.0.0.1:8001/metrics > /dev/null
+      - name: Publish commit and latest tags
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
+          docker push "$IMAGE:latest"

@@ -1,13 +1,8 @@
-# Пункты 2.1, 2.2, 5.2. Сейчас только PostgreSQL; redis, kafka, api, мониторинг — следующие шаги.
-#
-# Запуск из корня репозитория (значения переменных — в локальном .env, в git его нет):
-#   docker compose --env-file .env -f deployment/docker-compose.yml up -d
-#   docker compose --env-file .env -f deployment/docker-compose.yml ps
 name: markly-attest
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:?задайте POSTGRES_IMAGE в .env}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?задайте POSTGRES_DB в .env}
@@ -15,16 +10,62 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
     ports:
       # только localhost; 5432/5433 часто заняты другими экземплярами
-      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:?задайте POSTGRES_PORT в .env}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     shm_size: 512mb
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
       timeout: 5s
       retries: 20
 
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ml-service:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ML_SERVICE_PORT:?задайте ML_SERVICE_PORT в .env}:8001"
+
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:?задайте PROMETHEUS_IMAGE в .env}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:?задайте PROMETHEUS_PORT в .env}:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheusdata:/prometheus
+
+  grafana:
+    image: ${GRAFANA_IMAGE:?задайте GRAFANA_IMAGE в .env}
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?задайте GRAFANA_ADMIN_USER в .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?задайте GRAFANA_ADMIN_PASSWORD в .env}
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:?задайте GRAFANA_PORT в .env}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+
+  # К2: Kafka, producer и consumer потокового контура.
+
 volumes:
   pgdata:
     name: markly_attest_pgdata
+  redisdata:
+  prometheusdata:
+  grafanadata:
