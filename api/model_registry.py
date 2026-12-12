@@ -25,6 +25,7 @@ class LoadedModel:
     version: str
     trained_at: str
     metrics: dict
+    uncertain_tau: float | None = None
 
 
 def load_model(name: str, loader: Callable, root: Path = MODEL_ROOT) -> LoadedModel:
@@ -34,6 +35,11 @@ def load_model(name: str, loader: Callable, root: Path = MODEL_ROOT) -> LoadedMo
     metadata = getattr(predictor, "metadata", None)
     if metadata is None:
         metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+
+    uncertain = metadata.get("uncertain")
+    tau = uncertain.get("tau") if isinstance(uncertain, dict) else None
+    if name == "target_audience" and tau is None:
+        raise ValueError(f"Missing uncertain.tau for {name}")
 
     version = metadata.get("version")
     if version is None:
@@ -45,4 +51,7 @@ def load_model(name: str, loader: Callable, root: Path = MODEL_ROOT) -> LoadedMo
 
     metrics = metadata["metrics"] if "metrics" in metadata else metadata["test_metrics"]
     trained_at = metadata["created_at_utc"] if "created_at_utc" in metadata else metadata["date"]
-    return LoadedModel(predictor, version, trained_at, metrics)
+    return LoadedModel(
+        predictor, version, trained_at, metrics,
+        uncertain_tau=float(tau) if tau is not None else None,
+    )

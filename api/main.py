@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from api.inference import post_features, uncertain_positions
+from api.inference import is_uncertain, post_features
 from api.model_registry import LOADERS, LoadedModel, load_model
 from api.schemas import (
     AudienceRequest,
@@ -87,14 +87,15 @@ def create_app() -> FastAPI:
     @app.post("/v1/target-audience/predict")
     def predict_audience(body: AudienceRequest, request: Request) -> AudienceResponse:
         model = require_model(request, AUDIENCE)
+        tau = model.uncertain_tau
+        assert tau is not None  # The registry requires it for target_audience.
         predictions = [model.predictor.predict(title=community.text) for community in body.items]
-        uncertain = uncertain_positions([prediction["score"] for prediction in predictions])
         items = []
-        for index, (community, prediction) in enumerate(zip(body.items, predictions, strict=True)):
+        for community, prediction in zip(body.items, predictions, strict=True):
             score = prediction["score"]
             items.append(AudienceResult(
                 id=community.id, score=score, label=prediction["prediction"],
-                uncertain=index in uncertain,
+                uncertain=is_uncertain(score, tau),
             ))
             telemetry.scores.labels(AUDIENCE, model.version).observe(score)
             log("community_scored", id=community.id, text_length=len(community.text))

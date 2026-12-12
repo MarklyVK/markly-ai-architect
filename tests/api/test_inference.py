@@ -3,7 +3,7 @@ import math
 import pytest
 from pydantic import ValidationError
 
-from api.inference import post_features, uncertain_positions
+from api.inference import is_uncertain, post_features
 from api.schemas import Post
 from src.models.engagement.common import FEATURE_COLUMNS as ENGAGEMENT_FEATURES
 from src.models.tote_share_motive.common import FEATURE_COLUMNS as SHARE_FEATURES
@@ -74,11 +74,11 @@ def test_missing_features_and_moscow_timestamp(modality):
         assert math.isnan(features[name])
 
 
-@pytest.mark.parametrize(("scores", "expected"), [
-    ([], set()),
-    ([0.93], {0}),
-    ([0.0] * 8 + [0.51, 0.6], {8}),
-    ([0.375, 0.625, 0.375] + [0.0] * 8, {0, 1}),
+@pytest.mark.parametrize(("score", "expected"), [
+    (0.5 - 0.125, False),
+    (0.5 + 0.125, False),
+    (0.4375, True),
+    (0.5625, True),
 ])
-def test_uncertain_rule_rounds_up_and_resolves_ties(scores, expected):
-    assert uncertain_positions(scores) == expected
+def test_uncertain_uses_strict_threshold(score, expected):
+    assert is_uncertain(score, tau=0.125) is expected

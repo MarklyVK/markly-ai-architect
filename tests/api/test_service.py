@@ -10,12 +10,13 @@ from fastapi.testclient import TestClient
 from prometheus_client.parser import text_string_to_metric_families
 
 from api.main import create_app
-from api.model_registry import LOADERS
+from api.model_registry import LOADERS, MODEL_ROOT, load_model
 from api.schemas import MAX_AUDIENCE_ITEMS, MAX_POST_ITEMS
 from src.models.tote_share_motive.predict import DEFAULT_MODEL_DIR
 
 SAMPLES = Path(__file__).resolve().parents[2] / "data/samples"
 AUDIENCE_ROUTE = "/v1/target-audience/predict"
+AUDIENCE_MODEL_DIR = MODEL_ROOT / "target_audience/v1"
 POSTS_ROUTE = "/v1/posts/score"
 
 
@@ -70,19 +71,46 @@ def test_health_and_metadata(client):
 
 
 def test_target_audience_contract(client, audience):
-    response = client.post(AUDIENCE_ROUTE, json={"items": audience})
+    batch = [
+        *audience,
+        {"id": "uncertain-community", "text": "Пельмени на дом"},
+        {"id": "takeaway-community", "text": "Вымышленный магазин кулинарии. Самовывоз горячих обедов"},
+    ]
+    metadata = json.loads((AUDIENCE_MODEL_DIR / "metadata.json").read_text())
+    tau = metadata["uncertain"]["tau"]
+    response = client.post(AUDIENCE_ROUTE, json={"items": batch})
     assert response.status_code == 200
     content = response.json()
     assert set(content) == {"model", "version", "items"}
     assert content["model"] == "target_audience"
     assert content["version"] == "v1"
-    assert [item["id"] for item in content["items"]] == [row["id"] for row in audience]
+    assert [item["id"] for item in content["items"]] == [row["id"] for row in batch]
     for item in content["items"]:
         assert set(item) == {"id", "score", "label", "uncertain"}
         assert 0 <= item["score"] <= 1
         assert item["label"] == int(item["score"] >= 0.5)
-    least_confident = min(content["items"], key=lambda item: abs(item["score"] - 0.5))
-    assert [item for item in content["items"] if item["uncertain"]] == [least_confident]
+        assert item["uncertain"] is (abs(item["score"] - 0.5) < tau)
+    assert {item["uncertain"] for item in content["items"]} == {True, False}
+
+
+def test_single_confident_community_is_not_uncertain(client):
+    community = {"id": "confident-community", "text": "Доставка пиццы и роллов"}
+    response = client.post(AUDIENCE_ROUTE, json={"items": [community]})
+    assert response.status_code == 200
+    (item,) = response.json()["items"]
+    assert item["score"] < 0.07
+    assert item["uncertain"] is False
+
+
+def test_audience_uncertain_is_independent_of_batch(client, audience):
+    community = audience[1]
+    flags = []
+    for batch in ([community, audience[0]], [audience[2], community, audience[4]]):
+        response = client.post(AUDIENCE_ROUTE, json={"items": batch})
+        assert response.status_code == 200
+        items = {item["id"]: item for item in response.json()["items"]}
+        flags.append(items[community["id"]]["uncertain"])
+    assert flags[0] is flags[1]
 
 
 def test_score_ten_real_posts_under_300_ms(client, posts):
@@ -166,3 +194,25 @@ def test_checksum_failure_returns_503_and_other_model_works(
         assert degraded.get("/v1/models").status_code == 503
         assert degraded.post(POSTS_ROUTE, json={"items": posts}).status_code == 503
         assert degraded.post(AUDIENCE_ROUTE, json={"items": audience}).status_code == 200
+
+
+def test_missing_uncertain_tau_returns_503(monkeypatch, tmp_path, posts, audience):
+    model_dir = tmp_path / "target_audience/v1"
+    model_dir.mkdir(parents=True)
+    metadata = json.loads((AUDIENCE_MODEL_DIR / "metadata.json").read_text())
+    del metadata["uncertain"]["tau"]
+    (model_dir / "metadata.json").write_text(json.dumps(metadata))
+    (model_dir / "model.joblib").symlink_to(AUDIENCE_MODEL_DIR / "model.joblib")
+
+    loader = LOADERS["target_audience"]
+    with pytest.raises(ValueError, match=r"Missing uncertain\.tau"):
+        load_model("target_audience", loader, root=tmp_path)
+
+    def load_from_test_root(name, loader):
+        return load_model(name, loader, root=tmp_path if name == "target_audience" else MODEL_ROOT)
+
+    monkeypatch.setattr("api.main.load_model", load_from_test_root)
+    with TestClient(create_app()) as degraded:
+        assert degraded.get("/health").status_code == 503
+        assert degraded.post(AUDIENCE_ROUTE, json={"items": audience}).status_code == 503
+        assert degraded.post(POSTS_ROUTE, json={"items": posts}).status_code == 200

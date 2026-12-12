@@ -6,11 +6,8 @@ from api.schemas import Post
 from src.features.content import MODALITIES, post_content_row
 
 
-def uncertain_positions(scores: list[float]) -> set[int]:
-    """Flag the closest 10% to 0.5, rounding up and resolving ties by input order."""
-    count = (len(scores) + 9) // 10
-    positions = sorted(range(len(scores)), key=lambda index: abs(scores[index] - 0.5))
-    return set(positions[:count])
+def is_uncertain(score: float, tau: float) -> bool:
+    return abs(score - 0.5) < tau
 
 
 def post_features(post: Post) -> dict:
