@@ -23,6 +23,7 @@ models/**/large/
 
 # Окружения и кэши
 .venv
+.venv-*
 __pycache__
 node_modules
 .ipynb_checkpoints
