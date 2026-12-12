@@ -1,0 +1,31 @@
+@page { size: A4; margin: 20mm 18mm 20mm 22mm;
+  @bottom-center { content: counter(page); font: 9pt "Liberation Serif"; } }
+@page :first { @bottom-center { content: none; } }
+html { font-family: "Liberation Serif", "DejaVu Serif", serif; font-size: 11.5pt; line-height: 1.35; }
+body { margin: 0; }
+header#title-block-header { display: none; }
+.titlepage { page-break-after: always; text-align: center; padding-top: 55mm; }
+.tp-course { font-size: 16pt; margin: 0; }
+.tp-kind { font-size: 16pt; margin: 4pt 0 18pt; }
+.tp-title { font-size: 20pt; font-weight: bold; margin: 0 0 40pt; line-height: 1.25; }
+.tp-author { font-size: 14pt; margin: 0 0 8pt; }
+.tp-team, .tp-scope, .tp-repo { font-size: 11.5pt; margin: 0 0 8pt; }
+.tp-date { font-size: 13pt; margin-top: 70mm; }
+h1 { font-size: 15pt; margin: 16pt 0 6pt; page-break-after: avoid; }
+h2 { font-size: 12.5pt; margin: 12pt 0 5pt; page-break-after: avoid; }
+p { margin: 0 0 6pt; text-align: justify; hyphens: auto; }
+ul, ol { margin: 0 0 6pt; padding-left: 18pt; } li { margin-bottom: 2pt; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 8.8pt; }
+table { border-collapse: collapse; width: 100%; margin: 4pt 0 10pt; font-size: 9.5pt; }
+caption { break-after: avoid; }
+tr { break-inside: avoid; }
+caption { caption-side: top; text-align: left; font-size: 10.5pt; margin-bottom: 3pt; }
+th, td { border: 0.6pt solid #888; padding: 2.5pt 4pt; vertical-align: top; }
+th { background: #eee; }
+figure { margin: 6pt 0 10pt; text-align: center; page-break-inside: avoid; }
+figure img { max-width: 100%; }
+figcaption { font-size: 10.5pt; margin-top: 3pt; }
+
+@page landscape { size: A4 landscape; margin: 14mm 14mm 16mm 14mm; }
+.archpage { page: landscape; break-before: page; break-after: page; }
+.archpage figure { margin: 0; }

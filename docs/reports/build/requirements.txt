@@ -1,0 +1,4 @@
+# Сборка PDF отчётов: pandoc (Markdown -> HTML) и WeasyPrint (HTML -> PDF).
+# Если pandoc уже установлен в системе, pypandoc_binary не нужен.
+weasyprint==70.0
+pypandoc_binary==1.17
