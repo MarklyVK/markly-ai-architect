@@ -4,7 +4,7 @@
 Источник: https://www.consultant.ru/law/ref/calendar/proizvodstvennye/{year}/
 
 Запуск:
-  python -m src.feature_store.scrape_calendar --year 2026
+  python -m src.feature_store.scrape_calendar --year 2025 2026
 """
 
 from __future__ import annotations
@@ -197,27 +197,38 @@ def upsert_calendar(conn: Any, days: Iterable[CalendarDay]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Скрейпинг производственного календаря РФ в features.calendar")
-    parser.add_argument("--year", type=int, default=2026, help="Год календаря")
+    parser.add_argument(
+        "--year",
+        nargs="+",
+        type=int,
+        default=[2026],
+        help="Год(ы) календаря (например: --year 2025 2026)",
+    )
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR, help="Каталог для кэша HTML")
     parser.add_argument("--force-refresh", action="store_true", help="Игнорировать локальный кэш")
     parser.add_argument("--dry-run", action="store_true", help="Только скачать и разобрать, без записи в БД")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    html = fetch_calendar_html(args.year, cache_dir=args.cache_dir, force_refresh=args.force_refresh)
-    days = parse_calendar_html(html, year=args.year)
-    holidays = sum(1 for d in days if d.is_holiday)
-    short_days = sum(1 for d in days if d.is_short_day)
-    log.info(
-        "Parsed %d days for %d (holidays=%d, short_days=%d)",
-        len(days),
-        args.year,
-        holidays,
-        short_days,
-    )
+    years = list(dict.fromkeys(args.year))
+    all_days: list[CalendarDay] = []
+    for year in years:
+        html = fetch_calendar_html(year, cache_dir=args.cache_dir, force_refresh=args.force_refresh)
+        days = parse_calendar_html(html, year=year)
+        holidays = sum(1 for d in days if d.is_holiday)
+        short_days = sum(1 for d in days if d.is_short_day)
+        log.info(
+            "Parsed %d days for %d (holidays=%d, short_days=%d)",
+            len(days),
+            year,
+            holidays,
+            short_days,
+        )
+        all_days.extend(days)
+
     if not args.dry_run:
         with connect() as conn:
-            n = upsert_calendar(conn, days)
+            n = upsert_calendar(conn, all_days)
             log.info("Upserted %d rows into features.calendar", n)
     return 0
 

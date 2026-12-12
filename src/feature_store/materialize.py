@@ -52,6 +52,9 @@ POST_COLUMNS: tuple[str, ...] = (
     "feature_version",
 )
 
+# ВНИМАНИЕ (утечка таргета): median_rho_l — медиана L/V сообщества по всему периоду;
+# допустимо для онлайн-подсказки по новым постам, но является прямой утечкой таргета
+# при офлайн-обучении/оценке.
 COMMUNITY_COLUMNS: tuple[str, ...] = (
     "community_key",
     "stratum",
@@ -104,12 +107,21 @@ def encode_hash_mapping(row: dict[str, Any]) -> dict[str, str]:
     return encoded
 
 
-def get_redis_client(redis_url: str | None = None) -> redis.Redis:
+def get_redis_client(
+    redis_url: str | None = None,
+    socket_connect_timeout: float = 1.5,
+    socket_timeout: float = 1.5,
+) -> redis.Redis:
     """Создать Redis-клиент из аргумента или REDIS_URL."""
     url = redis_url or get_env("REDIS_URL")
     if not url:
         raise RuntimeError("Не задан REDIS_URL в окружении / .env")
-    return redis.Redis.from_url(url, decode_responses=True)
+    return redis.Redis.from_url(
+        url,
+        decode_responses=True,
+        socket_connect_timeout=socket_connect_timeout,
+        socket_timeout=socket_timeout,
+    )
 
 
 def _write_hashes(

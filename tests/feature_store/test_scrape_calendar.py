@@ -11,6 +11,7 @@ from src.feature_store.scrape_calendar import (
     RateLimiter,
     compute_is_holiday,
     fetch_calendar_html,
+    main,
     parse_calendar_html,
 )
 
@@ -83,3 +84,17 @@ def test_fetch_calendar_html_checks_robots_and_caches(tmp_path: Path) -> None:
     cached_html = fetch_calendar_html(2026, cache_dir=tmp_path, session=session, rate_limiter=limiter)
     assert cached_html == html
     assert session.get.call_count == 2
+
+
+def test_main_supports_single_and_multiple_years(tmp_path: Path, caplog) -> None:
+    (tmp_path / "calendar_2025.html").write_text(SAMPLE_CALENDAR_HTML, encoding="utf-8")
+    (tmp_path / "calendar_2026.html").write_text(SAMPLE_CALENDAR_HTML, encoding="utf-8")
+
+    with caplog.at_level("INFO"):
+        rc_single = main(["--year", "2026", "--cache-dir", str(tmp_path), "--dry-run"])
+        rc_multi = main(["--year", "2025", "2026", "--cache-dir", str(tmp_path), "--dry-run"])
+
+    assert rc_single == 0
+    assert rc_multi == 0
+    assert "for 2025" in caplog.text
+    assert "for 2026" in caplog.text

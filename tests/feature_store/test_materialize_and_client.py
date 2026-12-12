@@ -6,11 +6,14 @@ from datetime import UTC, datetime
 from typing import Any, Self
 
 import fakeredis
+import pytest
+import redis
 
 from src.feature_store.client import FeatureStoreClient
 from src.feature_store.materialize import (
     DEFAULT_TTL_SECONDS,
     community_redis_key,
+    get_redis_client,
     materialize_all,
     post_redis_key,
 )
@@ -189,3 +192,72 @@ def test_client_get_many_and_community_fallback() -> None:
     assert comm is not None
     assert comm["members_at_selection"] == 36315
     assert r.hget(community_redis_key("100"), "stratum") == "culture"
+
+
+class _BrokenPipeline:
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    def hgetall(self, key: str) -> Self:
+        return self
+
+    def hset(self, key: str, mapping: dict[str, str]) -> Self:
+        return self
+
+    def expire(self, key: str, ttl: int) -> Self:
+        return self
+
+    def execute(self) -> list[Any]:
+        raise self._exc
+
+
+class _BrokenRedis:
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    def hgetall(self, key: str) -> dict[str, str]:
+        raise self._exc
+
+    def hset(self, key: str, mapping: dict[str, str]) -> int:
+        raise self._exc
+
+    def expire(self, key: str, ttl: int) -> bool:
+        raise self._exc
+
+    def pipeline(self, transaction: bool = False) -> _BrokenPipeline:
+        return _BrokenPipeline(self._exc)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        redis.exceptions.ConnectionError("connection refused"),
+        redis.exceptions.TimeoutError("read timed out"),
+    ],
+)
+def test_client_falls_back_to_pg_when_redis_unavailable(
+    exc: Exception, caplog: pytest.LogCaptureFixture
+) -> None:
+    conn = _FakeConn([SAMPLE_POST_ROW, SAMPLE_POST_ROW_2], [SAMPLE_COMMUNITY_ROW])
+    client = FeatureStoreClient(redis_client=_BrokenRedis(exc), pg_conn=conn)  # type: ignore[arg-type]
+
+    with caplog.at_level("WARNING"):
+        post = client.get_post_features("-100_1")
+        comm = client.get_community_features("100")
+        many = client.get_many(["-100_1", "-100_2"])
+
+    assert post is not None
+    assert post["modality"] == "image"
+    assert post["text_len"] == 120
+    assert comm is not None
+    assert comm["members_at_selection"] == 36315
+    assert set(many) == {"-100_1", "-100_2"}
+    assert many["-100_2"]["n_posts_prev_7d"] == 11
+    assert "Redis недоступен" in caplog.text
+
+
+def test_get_redis_client_sets_short_timeouts() -> None:
+    client = get_redis_client("redis://127.0.0.1:6379/0", socket_connect_timeout=1.5, socket_timeout=1.5)
+    kwargs = client.connection_pool.connection_kwargs
+    assert kwargs["socket_connect_timeout"] == 1.5
+    assert kwargs["socket_timeout"] == 1.5

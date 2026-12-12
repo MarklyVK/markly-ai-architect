@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -17,6 +18,11 @@ from src.feature_store.materialize import (
     post_redis_key,
 )
 from src.utils.db import connect
+
+log = logging.getLogger(__name__)
+
+DEFAULT_REDIS_TIMEOUT_S = 1.5
+_REDIS_TRANSIENT_ERRORS = (redis.exceptions.ConnectionError, redis.exceptions.TimeoutError)
 
 _POST_INT_FIELDS = {
     "text_len",
@@ -82,7 +88,10 @@ class FeatureStoreClient:
     def _get_redis(self) -> redis.Redis | None:
         if self._redis is None:
             try:
-                self._redis = get_redis_client()
+                self._redis = get_redis_client(
+                    socket_connect_timeout=DEFAULT_REDIS_TIMEOUT_S,
+                    socket_timeout=DEFAULT_REDIS_TIMEOUT_S,
+                )
             except RuntimeError:
                 return None
         return self._redis
@@ -127,17 +136,23 @@ class FeatureStoreClient:
         r = self._get_redis()
         if r is None:
             return
-        r.hset(key, mapping=encode_hash_mapping(mapping))
-        r.expire(key, self._ttl)
+        try:
+            r.hset(key, mapping=encode_hash_mapping(mapping))
+            r.expire(key, self._ttl)
+        except _REDIS_TRANSIENT_ERRORS as exc:
+            log.warning("Redis недоступен при записи кэша (%s), продолжаем без прогрева: %s", key, exc)
 
     def get_post_features(self, post_key: str) -> dict[str, Any] | None:
         """Получить признаки поста из Redis, при промахе — из PostgreSQL с прогревом кэша."""
         r = self._get_redis()
         rkey = post_redis_key(post_key)
         if r is not None:
-            cached = r.hgetall(rkey)
-            if cached:
-                return _decode_mapping(cached, _POST_INT_FIELDS, _POST_FLOAT_FIELDS)
+            try:
+                cached = r.hgetall(rkey)
+                if cached:
+                    return _decode_mapping(cached, _POST_INT_FIELDS, _POST_FLOAT_FIELDS)
+            except _REDIS_TRANSIENT_ERRORS as exc:
+                log.warning("Redis недоступен при чтении поста %s, фоллбэк в PostgreSQL: %s", post_key, exc)
 
         fetched = self._fetch_posts_from_pg([post_key]).get(post_key)
         if fetched is not None:
@@ -152,9 +167,12 @@ class FeatureStoreClient:
         r = self._get_redis()
         rkey = community_redis_key(community_key)
         if r is not None:
-            cached = r.hgetall(rkey)
-            if cached:
-                return _decode_mapping(cached, _COMMUNITY_INT_FIELDS, _COMMUNITY_FLOAT_FIELDS)
+            try:
+                cached = r.hgetall(rkey)
+                if cached:
+                    return _decode_mapping(cached, _COMMUNITY_INT_FIELDS, _COMMUNITY_FLOAT_FIELDS)
+            except _REDIS_TRANSIENT_ERRORS as exc:
+                log.warning("Redis недоступен при чтении сообщества %s, фоллбэк в PostgreSQL: %s", community_key, exc)
 
         fetched = self._fetch_community_from_pg(community_key)
         if fetched is not None:
@@ -174,15 +192,19 @@ class FeatureStoreClient:
         missing: list[str] = []
         r = self._get_redis()
         if r is not None:
-            pipe = r.pipeline(transaction=False)
-            for pk in keys:
-                pipe.hgetall(post_redis_key(pk))
-            responses = pipe.execute()
-            for pk, cached in zip(keys, responses, strict=True):
-                if cached:
-                    result[pk] = _decode_mapping(cached, _POST_INT_FIELDS, _POST_FLOAT_FIELDS)
-                else:
-                    missing.append(pk)
+            try:
+                pipe = r.pipeline(transaction=False)
+                for pk in keys:
+                    pipe.hgetall(post_redis_key(pk))
+                responses = pipe.execute()
+                for pk, cached in zip(keys, responses, strict=True):
+                    if cached:
+                        result[pk] = _decode_mapping(cached, _POST_INT_FIELDS, _POST_FLOAT_FIELDS)
+                    else:
+                        missing.append(pk)
+            except _REDIS_TRANSIENT_ERRORS as exc:
+                log.warning("Redis недоступен при пакетном чтении признаков, фоллбэк в PostgreSQL: %s", exc)
+                missing = keys
         else:
             missing = keys
 
@@ -190,12 +212,15 @@ class FeatureStoreClient:
             fetched = self._fetch_posts_from_pg(missing)
             if fetched:
                 if r is not None:
-                    pipe = r.pipeline(transaction=False)
-                    for pk, row in fetched.items():
-                        rkey = post_redis_key(pk)
-                        pipe.hset(rkey, mapping=encode_hash_mapping(row))
-                        pipe.expire(rkey, self._ttl)
-                    pipe.execute()
+                    try:
+                        pipe = r.pipeline(transaction=False)
+                        for pk, row in fetched.items():
+                            rkey = post_redis_key(pk)
+                            pipe.hset(rkey, mapping=encode_hash_mapping(row))
+                            pipe.expire(rkey, self._ttl)
+                        pipe.execute()
+                    except _REDIS_TRANSIENT_ERRORS as exc:
+                        log.warning("Redis недоступен при прогреве кэша в get_many: %s", exc)
                 for pk, row in fetched.items():
                     result[pk] = _decode_mapping(
                         encode_hash_mapping(row), _POST_INT_FIELDS, _POST_FLOAT_FIELDS

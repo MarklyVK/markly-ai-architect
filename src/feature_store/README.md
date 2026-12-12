@@ -11,18 +11,35 @@
 2. **Online (Redis):**
    - `feat:post:<post_key>` (`HASH`, TTL 7 суток) — признаки поста.
    - `feat:community:<community_key>` (`HASH`, TTL 7 суток) — статистика сообщества из `enriched.community_stats`.
+     **Важно (утечка таргета):** поле `median_rho_l` — медиана `L/V` сообщества по всему периоду; допустимо для онлайн-подсказки по новым постам, но является прямой утечкой таргета при офлайн-обучении/оценке.
    - `meta` (`HASH`) — `feature_version`, счётчики ключей и `updated_at`.
 3. **Обогащение (WebScraping):**
    - `scrape_calendar.py` — загрузка производственного календаря РФ с публичного источника с проверкой `robots.txt`, rate-limit `<= 1 req/s`, `User-Agent` проекта и дисковым кэшем в `data/processed/calendar_cache/`.
 
-## Команды
+## Запуск online-части (Redis + материализация)
+
+```bash
+# 1. Поднять Redis (порт 127.0.0.1:6379)
+docker compose -f deployment/docker-compose.feature-store.yml up -d
+
+# 2. Загрузить производственный календарь РФ в features.calendar
+python -m src.feature_store.scrape_calendar --year 2025 2026
+
+# 3. Пересчитать витрину offline-признаков и меток (PostgreSQL)
+python -m src.etl_pipeline --stage features
+
+# 4. Материализовать признаки из PostgreSQL в Redis
+python -m src.feature_store.materialize --limit 1000
+```
+
+## Команды (справочно)
 
 ```bash
 # 1. Offline ETL витрины признаков и меток
 python -m src.etl_pipeline --stage features
 
 # 2. Веб-скрейпинг производственного календаря РФ в features.calendar
-python -m src.feature_store.scrape_calendar --year 2026
+python -m src.feature_store.scrape_calendar --year 2025 2026
 
 # 3. Материализация offline -> online Redis
 python -m src.feature_store.materialize --limit 1000
