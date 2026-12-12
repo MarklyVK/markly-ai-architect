@@ -24,6 +24,13 @@ from streaming.schemas import (
 )
 
 try:
+    import psycopg
+    from psycopg import errors as pg_errors
+except ImportError:  # pragma: no cover - в CI/unit-окружении без psycopg
+    psycopg = None  # type: ignore[assignment]
+    pg_errors = None  # type: ignore[assignment]
+
+try:
     from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, ConsumerRebalanceListener
 except ImportError:  # pragma: no cover - в CI/unit-окружении aiokafka может отсутствовать
     AIOKafkaConsumer = None  # type: ignore[assignment,misc]
@@ -36,8 +43,16 @@ except ImportError:  # pragma: no cover - в CI/unit-окружении aiokafka
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+STREAMING_SQL_PATH = REPO_ROOT / "sql" / "streaming.sql"
 DEFAULT_TOPICS = [TOPIC_POST_METRICS, TOPIC_POST_METRICS_CLIPS]
 DEFAULT_GROUP_ID = "metrics-writer"
+
+DATA_ERRORS: tuple[type[BaseException], ...] = (
+    (pg_errors.DataError, pg_errors.IntegrityError) if pg_errors is not None else ()
+)
+OPERATIONAL_ERRORS: tuple[type[BaseException], ...] = (
+    (pg_errors.OperationalError, pg_errors.InterfaceError) if pg_errors is not None else ()
+)
 
 INSERT_SQL = """
 INSERT INTO raw.post_metrics_stream (
@@ -80,25 +95,41 @@ def parse_record(raw_value: bytes | str | None, topic: str) -> tuple[PostMetricE
     return event, None
 
 
+def _event_to_row(event: PostMetricEvent) -> tuple[Any, ...]:
+    return (
+        event.post_key,
+        event.community_key,
+        event.ts,
+        event.views,
+        event.likes,
+        event.reposts,
+        event.comments,
+        event.source,
+        event.pool,
+        event.event_id,
+    )
+
+
+def ensure_streaming_schema(conn: Any, sql_path: Path = STREAMING_SQL_PATH) -> None:
+    """Идемпотентно применить SQL-схему стриминга (raw.post_metrics_stream)."""
+    if not sql_path.exists():
+        logger.warning("SQL-файл схемы не найден: %s", sql_path)
+        return
+    sql = sql_path.read_text(encoding="utf-8")
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def write_events_tx(conn: Any, events: Sequence[PostMetricEvent]) -> int:
     """Записать пачку событий в PostgreSQL одной транзакцией с commit/rollback."""
     if not events:
         return 0
-    rows = [
-        (
-            e.post_key,
-            e.community_key,
-            e.ts,
-            e.views,
-            e.likes,
-            e.reposts,
-            e.comments,
-            e.source,
-            e.pool,
-            e.event_id,
-        )
-        for e in events
-    ]
+    rows = [_event_to_row(e) for e in events]
     try:
         with conn.cursor() as cur:
             cur.executemany(INSERT_SQL, rows)
@@ -109,14 +140,54 @@ def write_events_tx(conn: Any, events: Sequence[PostMetricEvent]) -> int:
     return len(rows)
 
 
+def _write_events_with_savepoint(
+    conn: Any,
+    items: Sequence[tuple[Any, str, PostMetricEvent]],
+) -> tuple[int, list[tuple[Any, str, PostMetricEvent, Exception]]]:
+    """Записать пачку в БД; при ошибке данных разобрать построчно через SAVEPOINT."""
+    if not items:
+        return 0, []
+    try:
+        written = write_events_tx(conn, [event for _, _, event in items])
+    except DATA_ERRORS as batch_exc:
+        logger.warning("Ошибка данных в пачке (%s), переход к построчному SAVEPOINT", batch_exc)
+    else:
+        return written, []
+
+    failed: list[tuple[Any, str, PostMetricEvent, Exception]] = []
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            for idx, (msg, topic, event) in enumerate(items):
+                sp_name = f"sp_row_{idx}"
+                cur.execute(f"SAVEPOINT {sp_name}")
+                try:
+                    cur.execute(INSERT_SQL, _event_to_row(event))
+                except DATA_ERRORS as row_exc:
+                    cur.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                    cur.execute(f"RELEASE SAVEPOINT {sp_name}")
+                    failed.append((msg, topic, event, row_exc))
+                except Exception:
+                    conn.rollback()
+                    raise
+                else:
+                    cur.execute(f"RELEASE SAVEPOINT {sp_name}")
+                    written += 1
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written, failed
+
+
 async def process_batch(
     records_by_tp: dict[Any, list[Any]],
     conn: Any,
     consumer: Any,
     dlq_producer: Any,
 ) -> dict[str, int]:
-    """Обработать пачку сообщений: ядовитые -> DLQ, валидные -> PG, commit offset только после conn.commit()."""
-    valid_events: list[PostMetricEvent] = []
+    """Обработать пачку сообщений: ядовитые/битые -> DLQ, валидные -> PG, commit offset после conn.commit()."""
+    valid_items: list[tuple[Any, str, PostMetricEvent]] = []
     dlq_count = 0
 
     for tp, records in records_by_tp.items():
@@ -131,11 +202,33 @@ async def process_batch(
                 )
                 dlq_count += 1
             elif event is not None:
-                valid_events.append(event)
+                valid_items.append((msg, topic, event))
 
-    written = write_events_tx(conn, valid_events)
-    await consumer.commit()
-    return {"valid": len(valid_events), "written": written, "dlq": dlq_count}
+    written, failed_items = _write_events_with_savepoint(conn, valid_items)
+    for msg, topic, event, row_exc in failed_items:
+        dlq_rec = DLQRecord(
+            error=f"db error: {row_exc}",
+            original_topic=topic,
+            payload=event.model_dump(mode="json"),
+        )
+        await dlq_producer.send_and_wait(
+            TOPIC_POST_METRICS_DLQ,
+            value=dlq_rec.model_dump_json().encode("utf-8"),
+            key=getattr(msg, "key", None),
+        )
+        dlq_count += 1
+
+    offsets: dict[Any, int] = {}
+    for tp, records in records_by_tp.items():
+        if records:
+            last_offset = getattr(records[-1], "offset", None)
+            if last_offset is not None:
+                offsets[tp] = last_offset + 1
+    if offsets:
+        await consumer.commit(offsets)
+    else:
+        await consumer.commit()
+    return {"valid": len(valid_items), "written": written, "dlq": dlq_count}
 
 
 def _build_consumer(

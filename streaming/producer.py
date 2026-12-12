@@ -171,6 +171,93 @@ async def send_event_with_retry(
     return False
 
 
+async def send_batch_with_retry(
+    producer: Any,
+    batch: Sequence[PostMetricEvent],
+    *,
+    max_retries: int = 3,
+    base_delay: float = 0.5,
+    topic_resolver: Callable[[PostMetricEvent], str] = route_topic,
+) -> tuple[int, int]:
+    """Асинхронная батч-отправка пачки событий с ретраем только неудавшихся и DLQ."""
+    if not batch:
+        return 0, 0
+
+    pending: list[tuple[PostMetricEvent, str, bytes, bytes]] = [
+        (
+            event,
+            topic_resolver(event),
+            event.model_dump_json().encode("utf-8"),
+            partition_key(event),
+        )
+        for event in batch
+    ]
+    sent = 0
+    failed_with_errors: list[tuple[tuple[PostMetricEvent, str, bytes, bytes], Exception]] = []
+
+    for attempt in range(max_retries + 1):
+        futures: list[Any] = []
+        future_items: list[tuple[PostMetricEvent, str, bytes, bytes]] = []
+        immediate_failures: list[tuple[tuple[PostMetricEvent, str, bytes, bytes], Exception]] = []
+
+        for item in pending:
+            _event, topic, payload_bytes, key = item
+            try:
+                fut = await producer.send(topic, value=payload_bytes, key=key)
+            except Exception as exc:  # noqa: BLE001
+                immediate_failures.append((item, exc))
+            else:
+                futures.append(fut)
+                future_items.append(item)
+
+        results = await asyncio.gather(*futures, return_exceptions=True) if futures else []
+        failed_with_errors = list(immediate_failures)
+        for item, res in zip(future_items, results, strict=True):
+            if isinstance(res, Exception):
+                failed_with_errors.append((item, res))
+            else:
+                sent += 1
+
+        if not failed_with_errors:
+            return sent, 0
+
+        if attempt < max_retries:
+            delay = base_delay * (2**attempt)
+            logger.warning(
+                "Ошибки батч-отправки (%d/%d событий), повтор попытки %d/%d через %.2fs",
+                len(failed_with_errors),
+                len(pending),
+                attempt + 1,
+                max_retries,
+                delay,
+            )
+            pending = [item for item, _ in failed_with_errors]
+            await asyncio.sleep(delay)
+
+    dlq_futures: list[Any] = []
+    for (event, topic, _payload_bytes, key), exc in failed_with_errors:
+        dlq_record = DLQRecord(
+            error=str(exc),
+            original_topic=topic,
+            payload=event.model_dump(mode="json"),
+        )
+        logger.error(
+            "Исчерпаны попытки отправки event_id=%s, перенаправление в %s",
+            event.event_id,
+            TOPIC_POST_METRICS_DLQ,
+        )
+        dlq_futures.append(
+            await producer.send(
+                TOPIC_POST_METRICS_DLQ,
+                value=dlq_record.model_dump_json().encode("utf-8"),
+                key=key,
+            )
+        )
+    if dlq_futures:
+        await asyncio.gather(*dlq_futures, return_exceptions=True)
+    return sent, len(failed_with_errors)
+
+
 def _build_producer(bootstrap_servers: str) -> Any:
     if AIOKafkaProducer is None:
         raise RuntimeError("aiokafka не установлен; установите streaming/requirements.txt")
@@ -201,18 +288,15 @@ async def produce_events(
         step = max(1, batch_size)
         for start in range(0, len(events), step):
             batch = events[start : start + step]
-            for event in batch:
-                ok = await send_event_with_retry(
-                    producer,
-                    event,
-                    max_retries=max_retries,
-                    base_delay=base_delay,
-                    topic_resolver=topic_resolver,
-                )
-                if ok:
-                    sent += 1
-                else:
-                    dlq += 1
+            batch_sent, batch_dlq = await send_batch_with_retry(
+                producer,
+                batch,
+                max_retries=max_retries,
+                base_delay=base_delay,
+                topic_resolver=topic_resolver,
+            )
+            sent += batch_sent
+            dlq += batch_dlq
             await producer.flush()
     finally:
         await producer.stop()
