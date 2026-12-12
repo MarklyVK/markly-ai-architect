@@ -82,5 +82,13 @@
     "system": "Darwin",
     "macos": "27.0.1",
     "python": "3.14.2"
+  },
+  "uncertain": {
+    "rule": "abs(score - 0.5) < tau",
+    "tau": 0.4279627031263158,
+    "target_rate": 0.1,
+    "fit_on": "OOF, 5-fold StratifiedGroupKFold(group_hash, seed 20261207), train n=9289",
+    "rate_oof": 0.10001076542146625,
+    "rate_test": 0.09556607834696514
   }
 }
