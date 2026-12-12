@@ -25,14 +25,46 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      kafka:
+        image: apache/kafka:3.9.0
+        ports:
+          - 29092:29092
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,EXTERNAL://localhost:29092
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_NUM_PARTITIONS: 6
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+          CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 || exit 1"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 15
     env:
       TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/markly_test
+      RUN_INTEGRATION_TESTS: "1"
+      KAFKA_BOOTSTRAP_SERVERS: localhost:29092
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: markly_test
+      POSTGRES_USER: ci
+      POSTGRES_PASSWORD: ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt -r requirements/isaeva.txt -r requirements/sokolov.txt -r requirements/shutkin.txt ruff pytest pytest-cov
+      - run: pip install -r requirements.txt -r requirements/isaeva.txt -r requirements/sokolov.txt -r requirements/shutkin.txt -r streaming/requirements.txt ruff pytest pytest-cov
       - run: ruff check .
       # порог покрытия пока не задан
       - run: pytest --cov=src --cov=api --cov=streaming --cov-report=term-missing

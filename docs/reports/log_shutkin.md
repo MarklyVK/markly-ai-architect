@@ -89,3 +89,41 @@ JOIN features.labels_engagement le
 GROUP BY pfs.is_holiday
 ORDER BY pfs.is_holiday;
 ```
+
+## 2026-12-11 — К2 (блок 4.2): потоковая обработка метрик постов через Kafka
+
+- К2 часть 1 готова: добавлены `deployment/docker-compose.streaming.yml` (Kafka 3.9.0 KRaft без ZooKeeper, `kafka-init` с топиками `post-metrics`, `post-metrics.clips`, `post-metrics.dlq`) и идемпотентная SQL-миграция `sql/streaming.sql` (`raw.post_metrics_stream` с индексами).
+- К2 часть 2 готова: реализованы `streaming/schemas.py` (`PostMetricEvent`, `route_topic`, `partition_key`, `DLQRecord`) и `streaming/producer.py` (асинхронная отправка через `AIOKafkaProducer` с `acks=all`, `enable_idempotence=True`, экспоненциальным ретраем и DLQ, загрузка из БД и `samples`).
+- К2 часть 3 готова: реализованы `streaming/consumer.py` (пакетная обработка, `ConsumerRebalanceListener`, запись в PostgreSQL одной транзакцией `ON CONFLICT (event_id) DO NOTHING`, ручной `commit` offset строго после `conn.commit()`, DLQ для ядовитых сообщений), `streaming/Dockerfile`, `streaming/requirements.txt`, профильные сервисы `producer`/`consumer` в `deployment/docker-compose.streaming.yml`, обновлена документация `streaming/README.md`, добавлены `tests/test_streaming.py` (`10 passed`) и `tests/test_streaming_integration.py` (автоскип без `RUN_INTEGRATION_TESTS=1`).
+
+## 2026-12-12 — PR #9 (shutkin/streaming): Б1–Б4 и В1–В4 закрыты
+
+- **Б1**: Внедрено `consumer.seek(tp, first_offset)` при ошибке записи пачки и точный `commit` по обработанной пачке в `streaming/consumer.py`.
+- **Б2**: Числовые колонки метрик (`views`, `likes`, `reposts`, `comments`) приведены к `BIGINT` в `sql/streaming.sql`. Добавлена логика обработки ошибок через `SAVEPOINT` + DLQ: при `DataError`/`IntegrityError` — разбор по одной записи, при `OperationalError` — `seek` + повтор. Проверка целостности с `raw.post_snapshots`.
+- **Б3**: В `.github/workflows/ci.yml` добавлена зависимость `-r streaming/requirements.txt` для запуска `tests/test_streaming.py` в CI.
+- **Б4**: Обновлен `streaming/README.md`: добавлена архитектура/схему, команды запуска, сценарии проверки (`N->N`, повтор без дублей, `scale=3`, падение consumer, DLQ) и таблица «критерий 4.2 -> файл».
+- **В1**: При `OperationalError` consumer закрывает сломанное соединение с PostgreSQL и переподключается с бэкоффом (функция `ensure_streaming_schema` при старте предотвращает `relation does not exist`).
+- **В2**: Идемпотентное применение `sql/streaming.sql` при старте consumer через функцию `ensure_streaming_schema`.
+- **В3**: В `streaming/producer.py` заменен последовательный `await send_and_wait` на асинхронную батч-отправку: `await producer.send()` для пачки → `asyncio.gather(*futures, return_exceptions=True)` → ретрай с паузой только неудавших → DLQ после исчерпания попыток.
+- **В4**: `FakeConsumer` в `tests/test_streaming.py` исправлен: без `seek` следующий `getmany()` возвращает новую пачку. Добавлены unit-тесты: «сбой БД → seek на первый offset пачки», «DataError → в DLQ, остальные валидные записи в БД», «сбой записи, затем успех → все N строк в БД».
+
+## 2026-12-12 — PR #9 (shutkin/streaming): повторная доработка и верификация на стенде
+
+**Сделано:**
+- Выполнен `rebase` ветки `shutkin/streaming` на `origin/main` с сохранением записей журнала и зависимостей CI.
+- `c83abfe`: в `streaming/consumer.py` добавлены `seek` при сбое записи, переподключение к PostgreSQL при `OperationalError` и `ensure_streaming_schema` при старте.
+- `38db3e0`: переработан `FakeConsumer` в `tests/test_streaming.py`, добавлены unit-тесты сценариев сбоев, настроен маркер `integration` в `pyproject.toml`.
+- `47742ec`: в `.github/workflows/ci.yml` добавлен сервис `kafka` (`apache/kafka:3.9.0`) и интеграционные тесты `tests/test_streaming_integration.py`.
+
+**Тесты и проверки:**
+- `ruff check .` — `All checks passed!`
+- `pytest tests/test_streaming.py -v` — `15 passed`
+- `RUN_INTEGRATION_TESTS=1 pytest tests/test_streaming_integration.py -v` — `2 passed` (`0 skipped`)
+
+**Живые сценарии на стенде (Kafka 3.9.0 KRaft + PostgreSQL 16, контейнеры `kafka`, `postgres`, `consumer`):**
+1. **N → N:** 500 уникальных событий отправлены за `0.225s`, `lag=0` за `0.259s`; в БД `COUNT(*) = 500`, `COUNT(DISTINCT event_id) = 500`.
+2. **Повтор без дублей:** повторная отправка тех же 500 событий за `0.020s`, `lag=0` за `0.214s`; в БД `COUNT(*) = 500`, дублей `0`.
+3. **Масштабирование (`--scale consumer=3`):** 12 партиций (`post-metrics` 6 + `post-metrics.clips` 6) распределились равномерно по 4 на каждый инстанс (`[2, 5]`, `[0, 3]`, `[1, 4]` в обоих топиках); 600 событий отправлены за `0.028s`, `lag=0` за `0.214s`; в БД `COUNT(*) = 600`, `COUNT(DISTINCT event_id) = 600`.
+4. **Сбой записи (переименование `raw.post_metrics_stream` → `pms_hidden`):** отправлено 500 событий, пауза 8 с (в логах повторы каждые 2 с и `seek` без коммита offset); таблица возвращена, отправлено ещё 500 событий; без рестарта `consumer` `lag=0` за `0.926s`; в БД `COUNT(*) = 1000`, `COUNT(DISTINCT event_id) = 1000` (потерь `0`).
+5. **Падение PostgreSQL (`docker stop` на 20 с):** отправлено 1000 событий, пауза 20 с (в логах `connection is lost` и цикл переподключения каждые 2.0 с); после `docker start` без рестарта `consumer` `lag=0` за `0.213s`; в БД `COUNT(*) = 1000`, `COUNT(DISTINCT event_id) = 1000` (потерь `0`).
+6. **Ядовитые сообщения → DLQ:** отправлена пачка 10 валидных + 1 невалидный JSON (`{not-valid-json`) + 1 с переполнением `BIGINT` (`views=99999999999999999999999999`); `lag=0` за `0.213s`; в БД `COUNT(*) = 10`, в топике `post-metrics.dlq` — `2` сообщения (`invalid json` и `db error: bigint out of range`).
