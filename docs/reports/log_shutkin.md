@@ -59,3 +59,33 @@
 - Создана документация `src/feature_store/README.md` и добавлен раздел в корневой `README.md`.
 - Замер материализации на `fakeredis`: `1051` ключ (`1000` постов + `50` сообществ + `meta`), `0.176` с (`feature_version='v1'`).
 - `ruff check src tests`: `All checks passed!`; `pytest -q`: `67 passed, 12 skipped in 6.50s` (интеграционные тесты БД пропускаются без `TEST_DATABASE_URL`).
+
+## 2026-12-12 — PR #7 (shutkin/feature-store): закрытие замечаний ревью (Б1, В1–В5)
+
+**Сделано (12.12.2026):**
+- **Б1 (реальный Redis через `deployment/docker-compose.feature-store.yml`):** поднят сервис `redis:7` на `127.0.0.1:6379` с healthcheck `redis-cli ping` -> статус `healthy`.
+- **В1–В4:**
+  - В `FeatureStoreClient` реализованы фолбэк в PostgreSQL при `ConnectionError`/`TimeoutError` и короткий `socket_connect_timeout`.
+  - Календарь РФ (`src/feature_store/scrape_calendar.py`) расширен на многолетний запуск `--year 2025 2026`.
+  - В `src/feature_store/README.md` задокументирован риск утечки `median_rho_l` в `feat:community:*`.
+  - Интеграционный тест `tests/feature_store/test_sql_backfill.py` выполнен на `postgres:16-alpine` (`2 passed`: проверка `is_holiday=1` для `2026-11-04`, идемпотентность и фильтр периода).
+- **В5 (праздники vs обычные дни):** в локальном сэмпле `data/samples/features_labels_sample.csv` отсутствуют поля `published_at` и `is_holiday`, поэтому расчёт выполняется на рабочей БД с заполненными `features.labels_engagement` (`V >= 100`, `min_views = 100`) и `features.post_features_store`.
+
+**Цифры (замер на настоящем Redis, формат `materialize.py` / `FeatureStoreClient`):**
+- Запись батча (`pipeline(transaction=False)` + `update_meta`, TTL 7 суток): `1051` ключ (`1000` `feat:post:*` + `50` `feat:community:*` + `1` `meta`) за `0.0748 с` (`14 045.8 keys/s`).
+- Одиночное чтение (`get_post_features`, `1000` ключей): `0.2144 с` (`4 663.2 keys/s`, `p50 = 0.205 мс`, `p95 = 0.248 мс`).
+- Батчевое чтение (`get_many` по 100 ключей, 10 батчей = `1000` ключей): `0.0975 с` (`10 256.5 keys/s`, `p50 = 9.559 мс`, `p95 = 9.987 мс` на батч).
+
+**Воспроизводимый SQL-запрос для В5 (`AVG(y_eng_v100)` по `is_holiday`):**
+```sql
+SELECT
+    pfs.is_holiday,
+    COUNT(*) AS n_posts,
+    AVG(le.y_eng::double precision) AS avg_y_eng_v100
+FROM features.post_features_store pfs
+JOIN features.labels_engagement le
+  ON le.post_key = pfs.post_key
+ AND le.min_views = 100
+GROUP BY pfs.is_holiday
+ORDER BY pfs.is_holiday;
+```
