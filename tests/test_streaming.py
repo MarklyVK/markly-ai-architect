@@ -7,7 +7,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import NamedTuple, Self
+from typing import Any, NamedTuple, Self
 
 import pytest
 
@@ -16,6 +16,8 @@ pytest.importorskip("pydantic")
 from pydantic import ValidationError
 
 from streaming.consumer import (
+    DATA_ERRORS,
+    OPERATIONAL_ERRORS,
     PartitionLoggingRebalanceListener,
     parse_record,
     process_batch,
@@ -108,29 +110,84 @@ class FakeCursor:
     def __exit__(self, *args: object) -> None:
         return None
 
-    def executemany(self, sql: str, rows: list[tuple]) -> None:
+    def execute(self, sql: str, params: tuple | None = None) -> None:
+        normalized = sql.strip()
+        self.conn.sql_log.append(normalized)
+        if normalized.startswith("SAVEPOINT "):
+            sp = normalized.split()[1]
+            self.conn._savepoints[sp] = len(self.conn._pending_rows)
+            return
+        if normalized.startswith("ROLLBACK TO SAVEPOINT "):
+            sp = normalized.split()[3]
+            cut = self.conn._savepoints.get(sp, 0)
+            self.conn._pending_rows = self.conn._pending_rows[:cut]
+            return
+        if normalized.startswith("RELEASE SAVEPOINT "):
+            sp = normalized.split()[2]
+            self.conn._savepoints.pop(sp, None)
+            return
+        if params is None:
+            self.conn.ddl_executed.append(normalized)
+            return
+        if self.conn.execute_error is not None:
+            raise self.conn.execute_error
         if self.conn.fail_on_execute:
             raise RuntimeError("pg write failed")
+        if params[0] in self.conn.bad_post_keys:
+            err_cls = DATA_ERRORS[0] if DATA_ERRORS else ValueError
+            raise err_cls(f"invalid data for {params[0]}")
+        self.conn._pending_rows.append(params)
+
+    def executemany(self, sql: str, rows: list[tuple]) -> None:
+        self.conn.sql_log.append(sql.strip())
+        if self.conn.execute_error is not None:
+            raise self.conn.execute_error
+        if self.conn.fail_on_execute:
+            raise RuntimeError("pg write failed")
+        for row in rows:
+            if row[0] in self.conn.bad_post_keys:
+                err_cls = DATA_ERRORS[0] if DATA_ERRORS else ValueError
+                raise err_cls(f"invalid data for {row[0]}")
+        self.conn._pending_rows.extend(rows)
         self.conn.executed.append((sql, list(rows)))
 
 
 class FakeConnection:
-    def __init__(self, fail_on_execute: bool = False) -> None:
+    def __init__(
+        self,
+        fail_on_execute: bool = False,
+        bad_post_keys: set[str] | None = None,
+        execute_error: Exception | None = None,
+    ) -> None:
         self.fail_on_execute = fail_on_execute
+        self.bad_post_keys = bad_post_keys or set()
+        self.execute_error = execute_error
         self.executed: list[tuple[str, list[tuple]]] = []
+        self.written_rows: list[tuple] = []
+        self._pending_rows: list[tuple] = []
+        self._savepoints: dict[str, int] = {}
+        self.ddl_executed: list[str] = []
+        self.sql_log: list[str] = []
         self.commits = 0
         self.rollbacks = 0
         self.closed = False
+        self.broken = False
 
     def cursor(self) -> FakeCursor:
         return FakeCursor(self)
 
     def commit(self) -> None:
         self.commits += 1
+        if self._pending_rows:
+            self.written_rows.extend(self._pending_rows)
+            self._pending_rows.clear()
+        self._savepoints.clear()
         self.conn_events_log("db_commit")
 
     def rollback(self) -> None:
         self.rollbacks += 1
+        self._pending_rows.clear()
+        self._savepoints.clear()
 
     def close(self) -> None:
         self.closed = True
@@ -140,10 +197,19 @@ class FakeConnection:
 
 
 class FakeConsumer:
-    def __init__(self, batches: list[dict] | None = None, call_log: list[str] | None = None) -> None:
-        self.batches = list(batches or [])
+    def __init__(
+        self,
+        partitions: dict[Any, list[Any]] | None = None,
+        call_log: list[str] | None = None,
+    ) -> None:
+        self.partitions: dict[Any, list[Any]] = {
+            tp: list(recs) for tp, recs in (partitions or {}).items()
+        }
+        self._positions: dict[Any, int] = {tp: 0 for tp in self.partitions}
         self.call_log = call_log if call_log is not None else []
         self.commits = 0
+        self.committed_offsets: list[dict[Any, int] | None] = []
+        self.seek_calls: list[tuple[Any, int]] = []
         self.started = False
         self.stopped = False
 
@@ -154,12 +220,31 @@ class FakeConsumer:
         self.stopped = True
 
     async def getmany(self, timeout_ms: int = 1000, max_records: int = 200) -> dict:
-        if self.batches:
-            return self.batches.pop(0)
-        return {}
+        batch: dict[Any, list[Any]] = {}
+        remaining = max_records
+        for tp, recs in self.partitions.items():
+            if remaining <= 0:
+                break
+            pos = self._positions.get(tp, 0)
+            if pos < len(recs):
+                chunk = recs[pos : pos + remaining]
+                self._positions[tp] = pos + len(chunk)
+                batch[tp] = chunk
+                remaining -= len(chunk)
+        return batch
 
-    async def commit(self) -> None:
+    def seek(self, tp: Any, offset: int) -> None:
+        self.seek_calls.append((tp, offset))
+        recs = self.partitions.get(tp, [])
+        for idx, msg in enumerate(recs):
+            if getattr(msg, "offset", idx) >= offset:
+                self._positions[tp] = idx
+                return
+        self._positions[tp] = len(recs)
+
+    async def commit(self, offsets: dict[Any, int] | None = None) -> None:
         self.commits += 1
+        self.committed_offsets.append(dict(offsets) if offsets is not None else None)
         self.call_log.append("kafka_commit")
 
 
@@ -401,22 +486,32 @@ def test_write_events_tx_empty_and_rebalance_listener() -> None:
 
 
 def test_run_consumer_retries_on_db_failure_then_succeeds() -> None:
-    ev = _sample_event()
-    tp = FakeTopicPartition(topic=TOPIC_POST_METRICS, partition=0)
-    batch = {tp: [SimpleNamespace(value=ev.model_dump_json().encode("utf-8"), key=b"100")]}
+    events = [_sample_event(post_key=f"-100_{i}") for i in range(3)]
+    tp0 = FakeTopicPartition(topic=TOPIC_POST_METRICS, partition=0)
+    tp1 = FakeTopicPartition(topic=TOPIC_POST_METRICS, partition=1)
+    partitions = {
+        tp0: [
+            SimpleNamespace(value=events[0].model_dump_json().encode("utf-8"), key=b"100", offset=10),
+            SimpleNamespace(value=events[1].model_dump_json().encode("utf-8"), key=b"100", offset=11),
+        ],
+        tp1: [
+            SimpleNamespace(value=events[2].model_dump_json().encode("utf-8"), key=b"100", offset=5),
+        ],
+    }
 
     class FlakyOnceConn(FakeConnection):
         def __init__(self) -> None:
-            super().__init__(fail_on_execute=True)
-            self.calls = 0
+            super().__init__(fail_on_execute=False)
+            self.write_cursor_calls = 0
 
         def cursor(self) -> FakeCursor:
-            self.calls += 1
-            self.fail_on_execute = self.calls == 1
+            # 1-й вызов cursor() — ensure_streaming_schema при старте; 2-й — первая попытка записи
+            self.write_cursor_calls += 1
+            self.fail_on_execute = self.write_cursor_calls == 2
             return super().cursor()
 
     conn = FlakyOnceConn()
-    consumer = FakeConsumer(batches=[batch, batch])
+    consumer = FakeConsumer(partitions=partitions)
     dlq_prod = FakeProducer()
 
     totals = asyncio.run(
@@ -429,8 +524,146 @@ def test_run_consumer_retries_on_db_failure_then_succeeds() -> None:
             dlq_producer_factory=lambda _bs: dlq_prod,
         )
     )
-    assert totals == {"batches": 1, "valid": 1, "written": 1, "dlq": 0, "errors": 1}
+    assert totals == {"batches": 1, "valid": 3, "written": 3, "dlq": 0, "errors": 1}
+    assert len(conn.written_rows) == 3
+    assert [row[0] for row in conn.written_rows] == ["-100_0", "-100_1", "-100_2"]
+    assert consumer.seek_calls == [(tp0, 10), (tp1, 5)]
+    assert consumer.committed_offsets == [{tp0: 12, tp1: 6}]
     assert conn.rollbacks == 1
-    assert conn.commits == 1
+    assert conn.commits == 2  # 1 (ensure_streaming_schema) + 1 (process_batch)
     assert consumer.commits == 1
     assert conn.closed is True
+
+
+def test_consumer_data_error_routes_single_row_to_dlq_via_savepoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if not DATA_ERRORS:
+        class DummyDataError(Exception):
+            pass
+
+        monkeypatch.setattr("streaming.consumer.DATA_ERRORS", (DummyDataError,))
+        monkeypatch.setattr("tests.test_streaming.DATA_ERRORS", (DummyDataError,))
+
+    conn = FakeConnection(bad_post_keys={"-100_bad"})
+    consumer = FakeConsumer()
+    dlq_prod = FakeProducer()
+    tp = FakeTopicPartition(topic=TOPIC_POST_METRICS, partition=0)
+    records = {
+        tp: [
+            SimpleNamespace(
+                value=_sample_event(post_key="-100_1").model_dump_json().encode("utf-8"),
+                key=b"100",
+                offset=0,
+            ),
+            SimpleNamespace(
+                value=_sample_event(post_key="-100_bad").model_dump_json().encode("utf-8"),
+                key=b"100",
+                offset=1,
+            ),
+            SimpleNamespace(
+                value=_sample_event(post_key="-100_3").model_dump_json().encode("utf-8"),
+                key=b"100",
+                offset=2,
+            ),
+        ]
+    }
+
+    stats = asyncio.run(process_batch(records, conn, consumer, dlq_prod))
+    assert stats == {"valid": 3, "written": 2, "dlq": 1}
+    assert [row[0] for row in conn.written_rows] == ["-100_1", "-100_3"]
+    assert any("SAVEPOINT sp_row_1" in q for q in conn.sql_log)
+    assert any("ROLLBACK TO SAVEPOINT sp_row_1" in q for q in conn.sql_log)
+    assert any("RELEASE SAVEPOINT sp_row_1" in q for q in conn.sql_log)
+    assert len(dlq_prod.sent) == 1
+    topic, _, raw_dlq = dlq_prod.sent[0]
+    assert topic == TOPIC_POST_METRICS_DLQ
+    dlq_payload = json.loads(raw_dlq.decode("utf-8"))
+    assert dlq_payload["payload"]["post_key"] == "-100_bad"
+    assert "db error:" in dlq_payload["error"]
+    assert consumer.committed_offsets == [{tp: 3}]
+
+
+def test_run_consumer_reconnects_on_operational_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if not OPERATIONAL_ERRORS:
+        class DummyOpError(Exception):
+            pass
+
+        monkeypatch.setattr("streaming.consumer.OPERATIONAL_ERRORS", (DummyOpError,))
+        op_err_cls: type[Exception] = DummyOpError
+    else:
+        op_err_cls = OPERATIONAL_ERRORS[0]
+
+    events = [_sample_event(post_key="-100_a"), _sample_event(post_key="-100_b")]
+    tp = FakeTopicPartition(topic=TOPIC_POST_METRICS, partition=0)
+    partitions = {
+        tp: [
+            SimpleNamespace(value=events[0].model_dump_json().encode("utf-8"), key=b"100", offset=7),
+            SimpleNamespace(value=events[1].model_dump_json().encode("utf-8"), key=b"100", offset=8),
+        ]
+    }
+    conn1 = FakeConnection(execute_error=op_err_cls("connection lost"))
+    conn2 = FakeConnection()
+    factory_calls = 0
+
+    def conn_factory() -> FakeConnection:
+        nonlocal factory_calls
+        factory_calls += 1
+        if factory_calls == 1:
+            return conn1
+        if factory_calls == 2:
+            # Первый реконнект падает (Postgres временно недоступен)
+            raise op_err_cls("postgres unavailable")
+        return conn2
+
+    consumer = FakeConsumer(partitions=partitions)
+    dlq_prod = FakeProducer()
+
+    totals = asyncio.run(
+        run_consumer(
+            bootstrap_servers="localhost:29092",
+            retry_delay=0.0,
+            max_batches=1,
+            conn_factory=conn_factory,
+            consumer_factory=lambda *_args: consumer,
+            dlq_producer_factory=lambda _bs: dlq_prod,
+        )
+    )
+    assert totals == {"batches": 1, "valid": 2, "written": 2, "dlq": 0, "errors": 1}
+    assert factory_calls == 3
+    assert conn1.closed is True
+    assert conn2.closed is True
+    assert [row[0] for row in conn2.written_rows] == ["-100_a", "-100_b"]
+    assert consumer.seek_calls == [(tp, 7)]
+    assert consumer.committed_offsets == [{tp: 9}]
+
+
+def test_run_consumer_migrates_schema_on_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    migrated_conns: list[FakeConnection] = []
+    orig_ensure = __import__("streaming.consumer", fromlist=["ensure_streaming_schema"]).ensure_streaming_schema
+
+    def spy_ensure(conn: FakeConnection, *args: object, **kwargs: object) -> None:
+        migrated_conns.append(conn)
+        orig_ensure(conn, *args, **kwargs)
+
+    monkeypatch.setattr("streaming.consumer.ensure_streaming_schema", spy_ensure)
+    conn = FakeConnection()
+    consumer = FakeConsumer()
+    dlq_prod = FakeProducer()
+    stop = asyncio.Event()
+    stop.set()
+
+    asyncio.run(
+        run_consumer(
+            bootstrap_servers="localhost:29092",
+            conn_factory=lambda: conn,
+            consumer_factory=lambda *_args: consumer,
+            dlq_producer_factory=lambda _bs: dlq_prod,
+            stop_event=stop,
+        )
+    )
+    assert migrated_conns == [conn]
+    assert len(conn.ddl_executed) == 1
+    assert "raw.post_metrics_stream" in conn.ddl_executed[0]
