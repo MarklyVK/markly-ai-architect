@@ -63,7 +63,7 @@ digraph markly {
     core   [label="core (Django + DRF)\nточки, проекты, кредиты"];
     gen    [label="generation (FastAPI + Celery)\nмаршрутизатор моделей,\nпроверка фактов"];
     coredb [label="PostgreSQL и Redis\nпродукта", shape=cylinder, style=filled];
-    ext    [label="Внешние модели:\nтекст и картинки"];
+    ext    [label="Внешние модели:\nCloudflare Workers AI (Llama 3.3, FLUX.1)\nрезерв: GigaChat, Kandinsky"];
 s3       [label="S3: медиа и бэкапы", shape=cylinder, style="filled,dashed", color="#9e9e9e", fontcolor="#616161"];
     video  [label="Видео и render", style="rounded,dashed", color="#9e9e9e", fontcolor="#616161"];
     publ   [label="publisher и мини-приложения\nVK / MAX / TG", style="rounded,dashed", color="#9e9e9e", fontcolor="#616161"];
@@ -74,7 +74,7 @@ s3       [label="S3: медиа и бэкапы", shape=cylinder, style="filled,
     label="Развёртывание"; style="rounded,filled"; fillcolor="#f1f8e9"; color="#558b2f";
     gha     [label="GitHub Actions\nCI: тесты, покрытие, образ ml-service\nCD: self-hosted runner (только markly-platform)"];
     ansible [label="Ansible: плейбук + Vault (секреты)\nновый сервер одной командой"];
-    server  [label="Сервер: ВМ cloud.ru → Timeweb\nDocker Compose, nginx + TLS, markly.ru,\nбэкапы БД", shape=box3d];
+    server  [label="Сервер: ВМ cloud.ru → Timeweb\nDocker Compose, Caddy + TLS, markly.ru,\nбэкапы БД", shape=box3d];
   }
 
   subgraph cluster_sysmon {
@@ -138,7 +138,7 @@ s3       [label="S3: медиа и бэкапы", shape=cylinder, style="filled,
   prom    -> grafana [label=" временные ряды"];
 
   // развёртывание
-  ansible -> server [label=" раскатка: Docker, пользователь,\n nginx/TLS, раннер, compose, бэкапы"];
+  ansible -> server [label=" раскатка: Docker, пользователь,\n Caddy, раннер, compose, бэкапы"];
   gha     -> server [label=" образы, деплой\n (бэкап → миграции → проверка)"];
   server  -> web    [style=dotted, color="#558b2f", constraint=false, label=" запускает сервисы"];
 }
