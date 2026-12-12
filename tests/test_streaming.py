@@ -26,6 +26,7 @@ from streaming.producer import (
     DEFAULT_SAMPLES_PATH,
     load_events_from_samples,
     produce_events,
+    send_batch_with_retry,
     send_event_with_retry,
 )
 from streaming.producer import parse_args as parse_producer_args
@@ -64,14 +65,37 @@ class FakeProducer:
     async def flush(self) -> None:
         self.flushed += 1
 
-    async def send_and_wait(self, topic: str, value: bytes, key: bytes | None = None) -> None:
+    async def send(
+        self,
+        topic: str,
+        value: bytes | None = None,
+        key: bytes | None = None,
+        **_kwargs: object,
+    ) -> asyncio.Future[SimpleNamespace]:
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[SimpleNamespace] = loop.create_future()
         if topic in self.always_fail_topics:
-            raise RuntimeError("kafka broker unavailable")
+            fut.set_exception(RuntimeError("kafka broker unavailable"))
+            return fut
         if topic != TOPIC_POST_METRICS_DLQ:
             self.attempts += 1
             if self.attempts <= self.fail_times:
-                raise RuntimeError("transient send error")
-        self.sent.append((topic, key, value))
+                fut.set_exception(RuntimeError("transient send error"))
+                return fut
+        payload = value if value is not None else b""
+        self.sent.append((topic, key, payload))
+        fut.set_result(SimpleNamespace(topic=topic, partition=0, offset=len(self.sent) - 1))
+        return fut
+
+    async def send_and_wait(
+        self,
+        topic: str,
+        value: bytes | None = None,
+        key: bytes | None = None,
+        **kwargs: object,
+    ) -> SimpleNamespace:
+        fut = await self.send(topic, value=value, key=key, **kwargs)
+        return await fut
 
 
 class FakeCursor:
@@ -269,6 +293,42 @@ def test_producer_retries_and_dlq() -> None:
     assert dlq_payload["original_topic"] == TOPIC_POST_METRICS
     assert "kafka broker unavailable" in dlq_payload["error"]
     assert dlq_payload["payload"]["post_key"] == "-100_1"
+
+
+def test_producer_batch_partial_failure_retry_and_dlq() -> None:
+    events = [
+        _sample_event(post_key="-100_1"),
+        _sample_event(post_key="-100_2"),
+        _sample_event(post_key="-100_3"),
+    ]
+    flaky = FakeProducer(fail_times=1)
+    sent, dlq = asyncio.run(send_batch_with_retry(flaky, events, max_retries=1, base_delay=0.0))
+    assert sent == 3
+    assert dlq == 0
+    assert [json.loads(v.decode("utf-8"))["post_key"] for _, _, v in flaky.sent] == [
+        "-100_2",
+        "-100_3",
+        "-100_1",
+    ]
+
+    mixed = [
+        _sample_event(pool="posts", post_key="-100_ok"),
+        _sample_event(pool="clips", post_key="-100_dead"),
+    ]
+    partial_dead = FakeProducer(always_fail_topics={TOPIC_POST_METRICS_CLIPS})
+    sent2, dlq2 = asyncio.run(
+        send_batch_with_retry(partial_dead, mixed, max_retries=1, base_delay=0.0)
+    )
+    assert sent2 == 1
+    assert dlq2 == 1
+    assert [t for t, _, _ in partial_dead.sent] == [
+        TOPIC_POST_METRICS,
+        TOPIC_POST_METRICS_DLQ,
+    ]
+    dlq_payload = json.loads(partial_dead.sent[1][2].decode("utf-8"))
+    assert dlq_payload["original_topic"] == TOPIC_POST_METRICS_CLIPS
+    assert "kafka broker unavailable" in dlq_payload["error"]
+    assert dlq_payload["payload"]["post_key"] == "-100_dead"
 
 
 def test_consumer_parse_record_and_poison_dlq() -> None:
