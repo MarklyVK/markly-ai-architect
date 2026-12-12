@@ -36,7 +36,8 @@ jobs:
           python-version: "3.12"
       - run: >-
           pip install -r requirements.txt -r requirements/isaeva.txt
-          -r requirements/sokolov.txt -r api/requirements.txt ruff pytest pytest-cov httpx2
+          -r requirements/sokolov.txt -r requirements/shutkin.txt
+          -r api/requirements.txt ruff pytest pytest-cov httpx2
       - run: ruff check .
       - run: pytest --cov --cov-report=term-missing --cov-fail-under=60
 
