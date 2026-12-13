@@ -16,12 +16,91 @@
 
 ## Команды запуска
 
+Локальный запуск модулей (при доступных брокере и БД на хосте):
+
 ```bash
-# Запуск producer (отправка sample-данных)
+# Запуск producer (отправка данных из data/samples/features_labels_sample.csv)
 python -m streaming.producer --source samples --batch-size 100
 
-# Запуск consumer (потребление метрик)
+# Запуск consumer (потребление метрик и запись в PostgreSQL)
 python -m streaming.consumer --max-records 200 --timeout-ms 1000
+```
+
+## Запуск стенда
+
+Все команды выполняются из корня репозитория.
+
+### Подготовка окружения
+
+Если локальный файл `.env` ещё не создан, скопируйте шаблон и заполните переменные (для БД, портов и образов из `deployment/docker-compose.yml`):
+
+```bash
+cp .env.example .env
+```
+
+### Подъём стенда и проверка состояния
+
+Запуск PostgreSQL, Kafka (KRaft), инициализации топиков и одного экземпляра `consumer`:
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming up -d --build postgres kafka kafka-init consumer
+```
+
+Для проверки горизонтального масштабирования можно поднять несколько обработчиков в одной группе `metrics-writer`:
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming up -d --scale consumer=3 consumer
+```
+
+Проверка статуса контейнеров и журналов `consumer`:
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming ps
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming logs -f consumer
+```
+
+### Отправка тестовых событий
+
+Запуск `producer` внутри контейнера (читает `data/samples/features_labels_sample.csv` и отправляет события в `kafka:9092`):
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming run --rm producer
+```
+
+При необходимости запуск `producer` с хоста через внешний порт Kafka (`localhost:29092`):
+
+```bash
+python -m streaming.producer --source samples --bootstrap-servers localhost:29092 --batch-size 100
+```
+
+### Проверка отставания потребителей (consumer lag)
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --group metrics-writer --describe
+```
+
+После обработки всей пачки событий значение в колонке `LAG` по всем партициям должно быть равно `0`.
+
+### Проверка записей в PostgreSQL
+
+Учётные данные `POSTGRES_USER` и `POSTGRES_DB` передаются в контейнер `postgres` из `.env`:
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT COUNT(*) AS total, COUNT(DISTINCT event_id) AS unique_events FROM raw.post_metrics_stream;"'
+```
+
+### Остановка стенда
+
+Остановка контейнеров с сохранением томов БД и Kafka:
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming down
+```
+
+Остановка с полной очисткой томов PostgreSQL и Kafka:
+
+```bash
+docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming down -v
 ```
 
 ## Сценарии проверки
