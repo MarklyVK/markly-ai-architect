@@ -127,3 +127,17 @@ ORDER BY pfs.is_holiday;
 4. **Сбой записи (переименование `raw.post_metrics_stream` → `pms_hidden`):** отправлено 500 событий, пауза 8 с (в логах повторы каждые 2 с и `seek` без коммита offset); таблица возвращена, отправлено ещё 500 событий; без рестарта `consumer` `lag=0` за `0.926s`; в БД `COUNT(*) = 1000`, `COUNT(DISTINCT event_id) = 1000` (потерь `0`).
 5. **Падение PostgreSQL (`docker stop` на 20 с):** отправлено 1000 событий, пауза 20 с (в логах `connection is lost` и цикл переподключения каждые 2.0 с); после `docker start` без рестарта `consumer` `lag=0` за `0.213s`; в БД `COUNT(*) = 1000`, `COUNT(DISTINCT event_id) = 1000` (потерь `0`).
 6. **Ядовитые сообщения → DLQ:** отправлена пачка 10 валидных + 1 невалидный JSON (`{not-valid-json`) + 1 с переполнением `BIGINT` (`views=99999999999999999999999999`); `lag=0` за `0.213s`; в БД `COUNT(*) = 10`, в топике `post-metrics.dlq` — `2` сообщения (`invalid json` и `db error: bigint out of range`).
+
+## 2026-12-12 — Итоговый отчёт docs/reports/shutkin_report.md (ветка shutkin/report)
+
+**Сделано:**
+- На ветке `shutkin/report` подготовлен итоговый отчёт по аттестации [docs/reports/shutkin_report.md](shutkin_report.md) (модули 2/5 — прогноз вовлечённости поста ВКонтакте, а также Feature Store 4.1 и потоковая ветка Kafka 4.2) в формате и стиле [docs/reports/sokolov_report.md](sokolov_report.md) для последующей сборки `docs/reports/shutkin_report.pdf`.
+- Включены 7 разделов, титульный лист `<div class="titlepage">`, 9 таблиц и 8 рисунков (архитектурная схема `../architecture.png` и 7 графиков из `figures/shutkin/`).
+- Все числа сверены с источниками (`docs/requirements/shutkin.md`, `docs/hypotheses_ab/shutkin.md`, `docs/reports/shutkin_step1_report.md`, `docs/reports/data_layer_control.md`, `docs/reports/shutkin_experiments_summary.json`, `models/engagement/v1/metadata.json`, `src/feature_store/README.md`, `docs/architecture.md`, `docs/reports/log_shutkin.md` и проверенные замеры стенда Kafka 4.2 из PR #9).
+- Проверено наличие `weasyprint` и `pandoc` в контейнере — оба отсутствуют; сборка `.pdf` будет выполнена следующим шагом в окружении сборки.
+
+**Цифры:**
+- Отчёт: `docs/reports/shutkin_report.md` (7 разделов, 9 таблиц, 8 рисунков).
+- Модель `LightGBM v1`: отложенный тест (47 сообществ, `18 224` поста) — `ROC AUC = 0,5933`, `PR AUC = 0,5658`, `Precision@20% = 58,40 %` (ниже цели `60,0 %`, при `61,37 %` на временном тесте), `F1 = 0,5587` (`thr=0,50`) / `0,5905` (`thr=0,480`), `Brier = 0,2436`, инференс `1,90–2,56 мс`.
+- Feature Store 4.1 (Redis 7 + PostgreSQL 16): запись `1 051` ключа за `0,0748 с` (`14 045,8 ключей/с`), одиночное чтение `p95 = 0,248 мс`, батчевое `p95 = 9,987 мс`.
+- Kafka 4.2 (Kafka 3.9.0 KRaft + PostgreSQL 16): `6` сценариев стенда с `0` потерь и `0` дублей; `ruff check .` чисто, `15 passed` unit, `2 passed` integration, `100 passed` в CI на PR #9.
