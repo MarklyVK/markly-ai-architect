@@ -21,6 +21,7 @@ a { color: #174e72; }
 <p class="tp-title">Модуль 1: отбор целевых сообществ ВКонтакте</p>
 <p class="tp-author">Е. В. Исаева</p>
 <p class="tp-team">Команда Markly<br>А. В. Соколов, А. С. Шуткин, Е. В. Исаева</p>
+<p class="tp-repo">Репозиторий: <a href="https://github.com/MarklyVK/markly-ai-architect">https://github.com/MarklyVK/markly-ai-architect</a></p>
 <p class="tp-date">декабрь 2026</p>
 </div>
 
