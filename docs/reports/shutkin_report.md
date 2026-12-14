@@ -10,7 +10,7 @@ lang: ru
 <p class="tp-author">Автор: А. С. Шуткин</p>
 <p class="tp-team">Команда Markly: А. В. Соколов, А. С. Шуткин, Е. В. Исаева</p>
 <p class="tp-scope">Часть автора: модель вовлечённости поста (модули 2/5),<br>хранилище признаков Feature Store (пункт 4.1) и потоковая ветка Kafka (пункт 4.2)</p>
-<p class="tp-repo">Репозиторий: markly-ai-architect, ветка shutkin/report</p>
+<p class="tp-repo">Репозиторий: <a href="https://github.com/MarklyVK/markly-ai-architect">https://github.com/MarklyVK/markly-ai-architect</a></p>
 <p class="tp-date">Декабрь 2026</p>
 </div>
 

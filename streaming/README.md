@@ -99,6 +99,8 @@ docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/do
 
 Остановка с полной очисткой томов PostgreSQL и Kafka:
 
+Внимание: флаг -v удаляет тома с данными стенда (markly_attest_*); для обычной остановки — без -v.
+
 ```bash
 docker compose --env-file .env -f deployment/docker-compose.yml -f deployment/docker-compose.streaming.yml --profile streaming down -v
 ```
