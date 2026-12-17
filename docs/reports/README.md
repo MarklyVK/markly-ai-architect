@@ -1,6 +1,6 @@
 # Отчёты и журналы
 
-sokolov_report.pdf, report_shutkin.pdf, report_isaeva.pdf (до 15 страниц) и журналы агентов log_<фамилия>.md.
+sokolov_report.pdf, report_shutkin.pdf, report_isaeva.pdf (до 15 страниц) и журналы работ log_<фамилия>.md.
 
 Пункт задания: отчёт по блокам 1–6.
 
